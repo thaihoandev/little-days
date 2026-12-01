@@ -1,6 +1,6 @@
 # Backup mã hóa theo lịch trên GitHub Actions
 
-Ngày cập nhật: 30/10/2026. Dùng repository hiện có, PostgreSQL Neon và Cloudinary hiện có. Không cần VPS, worker cloud hoặc máy cá nhân chạy ban đêm. Workflow mặc định **chưa bật**; không tạo thêm file `.env`.
+Ngày cập nhật: 01/12/2026. Triển khai hiện tại dùng PostgreSQL Aiven Free (đã chuyển từ Neon) và Cloudinary. Không cần VPS, worker cloud hoặc máy cá nhân chạy ban đêm. Lịch production đã bật; [run sau chuyển đổi](https://github.com/thaihoandev/little-days/actions/runs/46647265863) đã mã hóa và kiểm chứng restore thành công. Bản cấu hình mới vẫn mặc định tắt cho tới khi điền secrets/variables; không tạo thêm file `.env`.
 
 ## 1. Cập nhật ứng dụng trước
 
@@ -52,7 +52,7 @@ Khi cần dừng lịch, đổi `BACKUP_SCHEDULE_ENABLED=false`; không cần s�
 3. Giữ SHARE locks trên các bảng snapshot/lifecycle trong khi copy database và media; mọi thao tác xóa media qua API/worker mới phải chờ khóa trước khi chạm storage. Nhờ đó file trong bản sao không bị xóa giữa lúc copy.
 4. Mở ghi trở lại ngay sau copy, trước giai đoạn mã hóa/kiểm tra. Lease có TTL 120 giây và được gia hạn; runner bị dừng sẽ tự hết chế độ tạm nghỉ. Kết nối PostgreSQL đóng sẽ nhả table locks.
 5. Kiểm manifest SHA-256, đóng gói/mã hóa streaming bằng AES-256-GCM với nonce ngẫu nhiên và header được xác thực.
-6. Giải mã vào workspace riêng, kiểm SHA-256, phục hồi vào SQLite trống trên runner rồi backup lại để so sánh database logic và toàn bộ media. Không restore vào Neon đang chạy.
+6. Giải mã vào workspace riêng, kiểm SHA-256, phục hồi vào SQLite trống trên runner rồi backup lại để so sánh database logic và toàn bộ media. Không restore vào database production đang chạy.
 7. Chỉ upload `little-days-backup.enc` sau khi mọi kiểm tra qua. Dọn workspace plaintext/database thử cả khi thất bại. Log chỉ chứa giai đoạn lỗi và thống kê, không in connection string, khóa, email hay nội dung scrapbook.
 
 Giới hạn bản nguồn là **100 MiB** cho database JSON và media; vượt giới hạn thì dừng và không upload archive chưa kiểm chứng. Không bỏ bớt ảnh/video để làm bản backup trông như thành công. GitHub giữ artifact **3 ngày**, kể cả khi các lượt sau thất bại; tải thêm một bản mã hóa ra nơi độc lập nếu cần giữ lâu hơn. Không tự xóa bản tốt trong lượt thất bại, nhưng thời hạn artifact của GitHub vẫn áp dụng.

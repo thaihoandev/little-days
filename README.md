@@ -22,7 +22,7 @@ Tách nền ảnh thành sticker ngay trong trình duyệt, có so sánh ảnh g
 
 Logo cuốn sổ/trái tim nằm tại `apps/web/public/logo.svg`, dùng chung cho wordmark và favicon. `node scripts/generate-brand.mjs` tạo lại PNG 32px và Apple touch icon 180px từ SVG nguồn.
 
-App cloud hiện dùng Render/Neon/Cloudinary. Backup tự động qua GitHub Actions, không cần thêm host, được hướng dẫn tại [docs/SCHEDULED_BACKUP.md](docs/SCHEDULED_BACKUP.md); lịch mặc định chưa bật đến khi điền secrets/variables.
+App cloud hiện dùng Vercel/Render, PostgreSQL Aiven Free và Cloudinary. Backup mã hóa qua GitHub Actions đã bật và kiểm chứng sau chuyển đổi ngày 01/12/2026; xem [hướng dẫn backup](docs/SCHEDULED_BACKUP.md) và [vận hành Aiven](docs/FREE_HOSTING.md#aiven-postgresql).
 
 Yêu cầu Node.js **22.14 trở lên** và npm. File `.env` đã được tạo và chọn Cloudinary cho media; database mặc định là SQLite, không cần Docker.
 

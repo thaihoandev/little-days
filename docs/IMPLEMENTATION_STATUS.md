@@ -4,7 +4,7 @@ Ngày cập nhật: **09/11/2026**.
 
 ## Kết quả hiện tại
 
-Aiven Free ngày 01/12/2026: đã chuyển dữ liệu thật từ Neon sang Aiven PostgreSQL 18 sau khi người vận hành xác nhận dừng nguồn ghi. Đối soát sau restore và lệnh verify riêng đều khớp toàn bộ 13 bảng/cấu trúc; giữ nguyên Neon và Cloudinary. **Chưa cutover cấu hình Render hoặc kiểm chứng runtime Aiven.** Xem [quy trình và điều kiện tiếp tục](FREE_HOSTING.md#aiven-postgresql).
+Aiven Free ngày 01/12/2026: đã chuyển và đối soát đủ 13 bảng/cấu trúc từ Neon, giữ nguyên nguồn và Cloudinary. API Render chạy commit `242b47e`, CI bốn nhóm đạt; health/readiness và proxy Vercel đạt, truy vấn API xác nhận tại Aiven qua TLS. [Backup production](https://github.com/thaihoandev/little-days/actions/runs/46647265863) mã hóa/restore drill thành công, archive đã lưu riêng tư tại máy. Reminder GitHub chưa cấu hình nên chưa bật; worker vẫn tắt. Xem [hướng dẫn vận hành Aiven](FREE_HOSTING.md#aiven-postgresql).
 Form dấu mốc được tinh chỉnh theo luồng ảnh → nội dung/ngày → lưu, bản đồ mở khi cần, preview dùng lại ảnh đã chuẩn bị, callback cập nhật danh sách được gộp và lỗi ảnh giữ được phần đã lưu để thử lại. Nút thêm dấu mốc được nhấn rõ hơn trên ba trang chính; xem [MOMENT_CAPTURE.md](MOMENT_CAPTURE.md) để phân biệt phạm vi UI/upload với tối ưu SQL và trạng thái kiểm chứng.
 Đã bổ sung mã cho đợt dấu riêng: lối tắt tách nền, mẫu nổi bật/Story bản đồ/gợi ý recap, PIN thiết bị và mở khóa WebAuthn cục bộ, QR kết đôi có xác nhận/hết hạn/thu hồi, bộ Việt/khung 35mm/hai nhạc gốc và nhập ZIP cá nhân có checksum/CAS/quota. Phạm vi, giới hạn và cách kiểm chứng trong [SIGNATURE_FEATURES.md](SIGNATURE_FEATURES.md). Trạng thái kiểm thử/CI/deploy phải đối chiếu bản chốt; không provision worker hoặc dịch vụ mới.
 Đợt cải tiến độ bền và lưu giữ kỉ niệm: bản nháp IndexedDB theo phiên, xử lý lỗi dọn draft sau lưu, phục hồi vị trí đọc, ZIP dữ liệu cá nhân, PDF từng trang, iCalendar sự kiện đơn và 96 câu hỏi theo chủ đề áp dụng từ ngày mai. Đồng hồ cát tính cả lượt góp riêng của mỗi thành viên/ngày, bình dưới không có mức giả khi 0, dòng cát chỉ chạy khi số liệu tăng và có SVG dự phòng theo dữ liệu. Phạm vi, giới hạn và kết quả QA theo [kỉ niệm mang theo và nhịp thật](PORTABLE_MEMORIES_AND_RHYTHM.md); chưa xác nhận rollout production.
@@ -49,7 +49,7 @@ Thêm tách nền AI trên trình duyệt: xem trước/so sánh, hủy, viền 
 
 Bổ sung logo cuốn sổ/trái tim, favicon SVG/PNG và Apple touch icon; ô lịch hiển thị thumbnail đại diện của sự kiện dưới số ngày. Đã bỏ giao diện sửa tiêu đề/mô tả timeline, vẫn hiển thị nội dung riêng đã lưu. Không đổi database hoặc biến môi trường.
 
-Frontend đã được người dùng deploy lên https://little-days-memories.vercel.app; kiểm tra HTTP và proxy healthcheck thành công. API chạy trên Render tại https://little-days-api.onrender.com, dùng PostgreSQL Neon và Cloudinary; người dùng xác nhận Brevo HTTPS đã gửi email thật thành công. Worker xuất video hiện vẫn chạy theo cấu hình cũ; phương án worker Northflank đã được người dùng hủy. Đây là bản MVP để chạy thử, chưa phải toàn bộ hệ thống production trong `IMPLEMENTATION_PLAN.md`.
+Frontend đã được người dùng deploy lên https://little-days-memories.vercel.app; kiểm tra HTTP và proxy healthcheck thành công. API chạy trên Render tại https://little-days-api.onrender.com, dùng PostgreSQL Aiven Free và Cloudinary; người dùng xác nhận Brevo HTTPS đã gửi email thật thành công. Worker xuất video hiện tắt; phương án worker Northflank đã được người dùng hủy. Đây là bản MVP để chạy thử, chưa phải toàn bộ hệ thống production trong `IMPLEMENTATION_PLAN.md`.
 
 Ngày 30/10/2026, người dùng xác nhận đã bật backup theo lịch và hoàn tất phục hồi thử. Chưa ghi URL run/report kiểm chứng production vào hồ sơ; kết quả này được ghi nhận theo xác nhận của người dùng. Người dùng đã yêu cầu bỏ qua pilot thật và tiếp tục triển khai; tài liệu pilot giữ làm tham khảo, không là bước chặn.
 
@@ -170,17 +170,17 @@ Kết quả screenshot và video nằm trong `test-results/` và không đưa v�
 
 ## Khác biệt so với kiến trúc đích
 
-| Thiết kế đích               | Bản hiện tại                                                                                                            | Việc tiếp theo                                                                             |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Supabase magic link         | Guest + email/password, xác minh email, đổi/reset mật khẩu và thu hồi phiên                                             | Magic link hoặc nhà cung cấp auth ngoài nếu có nhu cầu                                     |
-| PostgreSQL + Prisma quan hệ | Record repository trên SQLite/PostgreSQL                                                                                | Migration quan hệ, index, kiểm tra adapter trên Postgres thật                              |
-| Object storage private      | Adapter local/S3 đã hoạt động qua API private                                                                           | Xác minh bucket thật, lifecycle/retention, upload intent/complete                          |
-| BullMQ/Redis + worker riêng | Worker riêng và SQL queue có atomic lease, retry, fencing                                                               | Giữ SQL queue để tránh dual-write/outbox; load test và đo nhu cầu trước khi thêm Redis     |
-| IndexedDB draft             | LocalStorage document không chứa binary                                                                                 | Chuyển IndexedDB nếu dữ liệu lớn; hạn mức/lifecycle bản nháp                               |
-| Server checkpoint/migration | Lịch sử 50 revision, checkpoint có tên, xem trước và restore trong UI; trigger nguyên tử                                | Migration schema document khi lên phiên bản mới                                            |
-| Editor nâng cao             | Multi-select, nhóm, căn/chia đều, snap guides, lớp, mẫu cá nhân, cảnh báo chữ tràn và pinch zoom                        | Nhóm lồng nhau hoặc các gesture bổ sung khi có yêu cầu                                     |
-| Audio cá nhân               | Nhạc gốc/tắt/upload, waveform/trim kéo, loop/volume/fade; lưu cấu hình, Cloudinary/S3/local                             | Thư viện nhạc tuyển chọn                                                                   |
-| Triển khai cloud            | Render công khai, Neon/Cloudinary, Brevo thật đã được người dùng xác nhận; backup/restore CLI đã kiểm chứng qua fixture | Bật receiver cảnh báo, lịch backup và restore drill trên hạ tầng thật; worker cloud đã hủy |
+| Thiết kế đích               | Bản hiện tại                                                                                                                  | Việc tiếp theo                                                                         |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Supabase magic link         | Guest + email/password, xác minh email, đổi/reset mật khẩu và thu hồi phiên                                                   | Magic link hoặc nhà cung cấp auth ngoài nếu có nhu cầu                                 |
+| PostgreSQL + Prisma quan hệ | Record repository trên SQLite/PostgreSQL                                                                                      | Migration quan hệ, index, kiểm tra adapter trên Postgres thật                          |
+| Object storage private      | Adapter local/S3 đã hoạt động qua API private                                                                                 | Xác minh bucket thật, lifecycle/retention, upload intent/complete                      |
+| BullMQ/Redis + worker riêng | Worker riêng và SQL queue có atomic lease, retry, fencing                                                                     | Giữ SQL queue để tránh dual-write/outbox; load test và đo nhu cầu trước khi thêm Redis |
+| IndexedDB draft             | LocalStorage document không chứa binary                                                                                       | Chuyển IndexedDB nếu dữ liệu lớn; hạn mức/lifecycle bản nháp                           |
+| Server checkpoint/migration | Lịch sử 50 revision, checkpoint có tên, xem trước và restore trong UI; trigger nguyên tử                                      | Migration schema document khi lên phiên bản mới                                        |
+| Editor nâng cao             | Multi-select, nhóm, căn/chia đều, snap guides, lớp, mẫu cá nhân, cảnh báo chữ tràn và pinch zoom                              | Nhóm lồng nhau hoặc các gesture bổ sung khi có yêu cầu                                 |
+| Audio cá nhân               | Nhạc gốc/tắt/upload, waveform/trim kéo, loop/volume/fade; lưu cấu hình, Cloudinary/S3/local                                   | Thư viện nhạc tuyển chọn                                                               |
+| Triển khai cloud            | Render/Vercel công khai, Aiven/Cloudinary, Brevo thật; backup mã hóa và restore drill thật trên runner đã đạt ngày 01/12/2026 | Bổ sung cấu hình reminder khi cần; giữ bản backup/khóa riêng; worker cloud đã hủy      |
 
 Docker Desktop đã khởi động được; đã build image và chạy container/PostgreSQL 17 thật. CI có job PostgreSQL/container trong `.github/workflows/checks.yml`; kiểm tra kết quả GitHub Actions sau khi push. Kiểm thử cloud tự động dùng fixture; xác nhận email thật đến từ người dùng. Cảnh báo vận hành thật chưa được bật khi chưa có địa chỉ nhận cấu hình trên Render.
 
@@ -223,7 +223,7 @@ Thông báo trong app hoạt động sau deploy; email chủ động cần token
 - `ACCOUNT_DELETION.md`: xóa tài khoản, dọn dữ liệu/media, retry và hướng dẫn vận hành.
 - `OPERATIONS.md`: quota/retention/cleanup, log/metrics, backup theo lịch và drill.
 - `STAGING.md`: cấu hình HTTPS/container, PostgreSQL, backup và rollback.
-- `FREE_HOSTING.md`: Render/Neon/Cloudinary với worker local và Vercel frontend tùy chọn.
+- `FREE_HOSTING.md`: Render/Aiven/Cloudinary (có hướng dẫn chuyển từ Neon) với worker local và Vercel frontend tùy chọn.
 - `PILOT.md`: kịch bản, mẫu ghi nhận và điều kiện nghiệm thu với người dùng thật.
 - `PILOT_RESULTS.md`: hồ sơ điều kiện vận hành, ma trận TC01–TC10 cho P01–P05, sổ lỗi và quyết định nghiệm thu.
 - `IMPLEMENTATION_PLAN.md`: kế hoạch đích chi tiết.

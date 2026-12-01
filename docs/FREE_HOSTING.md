@@ -4,7 +4,9 @@ Ngày kiểm tra tài liệu nhà cung cấp: 29/10/2026. Free tier có hạn m�
 
 ## Aiven PostgreSQL
 
-Cập nhật ngày 01/12/2026: sau khi chủ dự án xác nhận đã dừng API, lịch tự động và worker, dữ liệu Neon PostgreSQL 18 đã được dump/restore sang Aiven PostgreSQL 18 và đối soát khớp toàn bộ 13 bảng cùng cấu trúc. Lệnh `verify` riêng chạy sau chuyển cũng đạt. Giữ nguyên Neon và media Cloudinary; bản dump cùng báo cáo riêng tư nằm trong `backups/aiven-migration/`. **Chưa đổi cấu hình database trên Render hoặc xác nhận runtime dùng Aiven.** Chỉ bật lại nguồn ghi sau khi mã hỗ trợ CA được triển khai, cấu hình API/backup được đổi đúng đích và đối soát lần cuối. Không chạy lại `transfer` vào đích đã có dữ liệu.
+Cập nhật ngày 01/12/2026: đã chuyển dữ liệu thật từ Neon PostgreSQL 18 sang Aiven PostgreSQL 18 sau khi chủ dự án xác nhận dừng các nguồn ghi. Đối soát sau restore và lệnh verify riêng khớp toàn bộ 13 bảng/cấu trúc. API Render đã chạy commit `242b47e9bdb17bb8a4672eadfa3f56e68035558b`, cả bốn nhóm CI đạt; health/readiness và proxy Vercel đạt. Truy vấn health của API xuất hiện tại Aiven qua TLS. Giữ nguyên Neon và media Cloudinary; không chạy lại transfer hoặc verify nguồn–đích sau khi đã mở ghi ở Aiven.
+
+Lịch backup đã bật lại. [Backup thật đầu tiên sau chuyển đổi](https://github.com/thaihoandev/little-days/actions/runs/46647265863) thành công, gồm mã hóa, giải mã/restore drill trên SQLite cô lập và so sánh database/media; không restore vào production. Bản mã hóa đã tải về `backups/aiven-migration/verified-backup-46647265863.zip`, có SHA-256 bên cạnh; dump/báo cáo chuyển đổi cũng ở thư mục riêng tư này. Giữ khóa giải mã backup riêng, không đưa archive hoặc khóa lên Git. Reminder GitHub chưa có cờ/URL/token nên chưa bật; worker vẫn tắt. Trước khi bật worker local về sau, cần đổi cấu hình database/CA của worker sang Aiven, không dùng URI Neon cũ.
 
 ### Cấu hình riêng tư và kiểm tra trước
 

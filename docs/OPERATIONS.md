@@ -4,17 +4,17 @@
 
 Các giá trị sau có mặc định trong backend; `.env` hiện có không cần thêm biến để chạy. API và worker phải dùng cùng cấu hình.
 
-| Biến | Mặc định | Ý nghĩa |
-| --- | --- | --- |
-| `QUOTA_STORAGE_MB` | 512 | Dung lượng media mỗi chủ sở hữu, gồm ảnh/nhạc/video và phần đã giữ chỗ cho upload |
-| `QUOTA_EXPORTS_PER_DAY` | 10 | Số job mới được tiếp nhận trong cửa sổ 24 giờ liên tục |
-| `QUOTA_VIDEO_SECONDS_PER_DAY` | 600 | Tổng thời lượng video được tiếp nhận trong cửa sổ đó |
-| `QUOTA_QUEUE_SIZE` | 20 | Tổng job queued/running trong hệ thống |
-| `VIDEO_RETENTION_DAYS` | 30 | Video hết hạn theo thời điểm tạo job; 0 để giữ vô thời hạn |
-| `ORPHAN_GRACE_HOURS` | 24 | Thời gian bảo vệ trước khi dọn object/workspace không còn tham chiếu |
-| `MAINTENANCE_ENABLED` | true | Dọn tự động khi khởi động và mỗi giờ |
-| `OPS_TOKEN` | trống | Khóa riêng tối thiểu 32 ký tự cho operator API |
-| `OPS_TOKEN_FILE` | trống | Đường dẫn file khóa; ưu tiên hơn `OPS_TOKEN` |
+| Biến                          | Mặc định | Ý nghĩa                                                                           |
+| ----------------------------- | -------- | --------------------------------------------------------------------------------- |
+| `QUOTA_STORAGE_MB`            | 512      | Dung lượng media mỗi chủ sở hữu, gồm ảnh/nhạc/video và phần đã giữ chỗ cho upload |
+| `QUOTA_EXPORTS_PER_DAY`       | 10       | Số job mới được tiếp nhận trong cửa sổ 24 giờ liên tục                            |
+| `QUOTA_VIDEO_SECONDS_PER_DAY` | 600      | Tổng thời lượng video được tiếp nhận trong cửa sổ đó                              |
+| `QUOTA_QUEUE_SIZE`            | 20       | Tổng job queued/running trong hệ thống                                            |
+| `VIDEO_RETENTION_DAYS`        | 30       | Video hết hạn theo thời điểm tạo job; 0 để giữ vô thời hạn                        |
+| `ORPHAN_GRACE_HOURS`          | 24       | Thời gian bảo vệ trước khi dọn object/workspace không còn tham chiếu              |
+| `MAINTENANCE_ENABLED`         | true     | Dọn tự động khi khởi động và mỗi giờ                                              |
+| `OPS_TOKEN`                   | trống    | Khóa riêng tối thiểu 32 ký tự cho operator API                                    |
+| `OPS_TOKEN_FILE`              | trống    | Đường dẫn file khóa; ưu tiên hơn `OPS_TOKEN`                                      |
 
 Quota dung lượng tính bytes media, không bao gồm database, thư local, workspace render hoặc backup. Nội dung cũ đang được album/lịch sử/job tham chiếu và các object đã ghi nhận được đối soát khi khởi động. Dữ liệu cũ vượt quota vẫn đọc được nhưng không thể upload/xuất thêm cho đến khi giải phóng đủ chỗ. Trước khi upload MP4, worker kiểm tra kích thước thực; lỗi quota dừng job thay vì retry render vô ích.
 
@@ -87,7 +87,7 @@ Tham chiếu cấu hình: [Prometheus configuration](https://prometheus.io/docs/
 
 ## Backup và phục hồi
 
-**Render + Neon + Cloudinary:** dùng [SCHEDULED_BACKUP.md](SCHEDULED_BACKUP.md) để bật GitHub Actions backup mã hóa lúc 03:37 giờ Việt Nam, không cần worker cloud. Mặc định lịch tắt đến khi cấu hình secrets/variables. `/api/ops/status` có `backupInProgress`; bộ email không báo worker/queue mất heartbeat trong lúc lấy bản sao. Backup systemd bên dưới dành cho VPS và vẫn yêu cầu cửa sổ bảo trì offline.
+**Render + Aiven PostgreSQL + Cloudinary:** dùng [SCHEDULED_BACKUP.md](SCHEDULED_BACKUP.md) để bật GitHub Actions backup mã hóa lúc 03:37 giờ Việt Nam, không cần worker cloud. Mặc định lịch tắt đến khi cấu hình secrets/variables. `/api/ops/status` có `backupInProgress`; bộ email không báo worker/queue mất heartbeat trong lúc lấy bản sao. Backup systemd bên dưới dành cho VPS và vẫn yêu cầu cửa sổ bảo trì offline.
 
 Backup mới giữ rolling export counter; không lưu auth token ngắn hạn, operator secret, `.env`, hàng đợi xóa tài khoản, sổ object hoặc metrics render. Media usage được đối soát lại từ dữ liệu phục hồi. Các yêu cầu xóa cần được đối chiếu riêng khi phục hồi backup cũ.
 

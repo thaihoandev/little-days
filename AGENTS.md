@@ -71,7 +71,7 @@ Dùng Node.js 22.14+ và npm với `package-lock.json`; lệnh chuẩn nằm tro
 
 ## Deploy, dependency và giấy phép
 
-- Hạ tầng hiện có: FE Vercel, API Render, PostgreSQL Neon, media Cloudinary và mail Brevo HTTPS. Giữ ưu tiên miễn phí; không tự provision dịch vụ tính phí hoặc worker cloud. Worker QA cô lập được phép; không đồng nhất việc worker cloud đã hủy với cấm kiểm thử video.
+- Hạ tầng hiện có: FE Vercel, API Render, PostgreSQL Aiven Free (đã chuyển từ Neon ngày 01/12/2026), media Cloudinary và mail Brevo HTTPS. Giữ ưu tiên miễn phí; không tự provision dịch vụ tính phí hoặc worker cloud. Worker QA cô lập được phép; không đồng nhất việc worker cloud đã hủy với cấm kiểm thử video.
 - Giữ Render `After CI Checks Pass`/`checksPass`. Khi tác vụ có deploy runtime, xác minh CI của đúng commit và phiên bản đang chạy; push thành công hoặc Vercel thành công không chứng minh API đã deploy. Nếu chỉ sửa tài liệu/rule, báo commit và trạng thái CI đã quan sát, không chờ hàng loạt render/deploy ngoài phạm vi.
 - Thêm dependency/asset theo nhu cầu thực tế; giữ các gói Remotion cùng phiên bản. Font phải có tiếng Việt, được bundle cho web/video. Khi đổi dependency/font/nhạc, cập nhật inventory/notices bằng công cụ hiện có và giữ nguồn giấy phép.
 - Giữ AGPL-3.0-only cùng ngoại lệ Remotion đã được chủ dự án chấp thuận, các notices và liên kết source. Thao tác phát sinh phí, phá hủy/di chuyển dữ liệu thật hoặc thay quyền cấp phép phải nằm trong phạm vi đã được người dùng ủy quyền. Khi thiếu ủy quyền, chuẩn bị phương án cụ thể và nêu rõ quyết định cần bổ sung trước khi hỏi.
