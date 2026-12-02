@@ -148,6 +148,7 @@ export function JournalDialog({
   initial,
   initialKind,
   draft,
+  locationHint,
   date,
   onClose,
   onSaved,
@@ -162,6 +163,7 @@ export function JournalDialog({
   timelines: { id: string; label: string }[];
   defaultTimeline: string;
   initial: JournalEntry | null;
+  locationHint?: JournalContent['location'];
   initialKind: JournalContent['kind'];
   draft?: Partial<JournalContent>;
   date: string;
@@ -203,8 +205,12 @@ export function JournalDialog({
     [busy, setBusy] = useState(false),
     [uploadMessage, setUploadMessage] = useState(''),
     [error, setError] = useState(''),
-    [locationReady, setLocationReady] = useState(!!initial?.location || !!draft?.location),
-    [locationOpen, setLocationOpen] = useState(!!initial?.location || !!draft?.location),
+    [locationReady, setLocationReady] = useState(
+      !!initial?.location || !!draft?.location || !!locationHint,
+    ),
+    [locationOpen, setLocationOpen] = useState(
+      !!initial?.location || !!draft?.location || !!locationHint,
+    ),
     [confirmation, setConfirmation] = useState<'close' | string | null>(null);
   const saving = useRef(false);
   useBodyScrollLock();
@@ -512,6 +518,7 @@ export function JournalDialog({
                 <Suspense fallback={<p role="status">Đang mở địa điểm…</p>}>
                   <LocationFields
                     value={content.location}
+                    initialCenter={locationHint}
                     disabled={busy}
                     onChange={(location) => setContent((current) => ({ ...current, location }))}
                   />

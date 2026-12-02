@@ -1,8 +1,10 @@
 # Trạng thái triển khai Little Days
 
-Ngày cập nhật: **09/11/2026**.
+Ngày cập nhật: **02/12/2026**.
 
 ## Kết quả hiện tại
+
+Ngày 02/12/2026: loại mount kép khi mở Hôm nay từ `/`, gộp GET đang chạy, giảm số truy vấn kiểm tra state của không gian chung từ 23/29 xuống 6/7 trên fixture. Bản đồ mặc định dùng tọa độ toàn cầu, xử lý đường đổi ngày/bản sao thế giới, tìm ghim đã lưu và hiển thị sai số GPS; tâm tỉnh chỉ gợi ý vùng xem, không tự lưu thành vị trí. Unit, SQLite/PostgreSQL QA, build/production và các suite UI liên quan đã được kiểm tra; CI/deploy phải xác minh theo commit khi bàn giao. Xem [phạm vi đo và vận hành](READS_AND_WORLD_MAP.md).
 
 Aiven Free ngày 01/12/2026: đã chuyển và đối soát đủ 13 bảng/cấu trúc từ Neon, giữ nguyên nguồn và Cloudinary. API Render chạy commit `242b47e`, CI bốn nhóm đạt; health/readiness và proxy Vercel đạt, truy vấn API xác nhận tại Aiven qua TLS. [Backup production](https://github.com/thaihoandev/little-days/actions/runs/46647265863) mã hóa/restore drill thành công, archive đã lưu riêng tư tại máy. Reminder GitHub chưa cấu hình nên chưa bật; worker vẫn tắt. Xem [hướng dẫn vận hành Aiven](FREE_HOSTING.md#aiven-postgresql).
 Form dấu mốc được tinh chỉnh theo luồng ảnh → nội dung/ngày → lưu, bản đồ mở khi cần, preview dùng lại ảnh đã chuẩn bị, callback cập nhật danh sách được gộp và lỗi ảnh giữ được phần đã lưu để thử lại. Nút thêm dấu mốc được nhấn rõ hơn trên ba trang chính; xem [MOMENT_CAPTURE.md](MOMENT_CAPTURE.md) để phân biệt phạm vi UI/upload với tối ưu SQL và trạng thái kiểm chứng.

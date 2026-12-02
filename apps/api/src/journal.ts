@@ -97,7 +97,7 @@ export class JournalService {
       };
     });
   }
-  async state(actor: string) {
+  async state(actor: string, includeSharing = false) {
     const sharing = await this.sharing.state(actor),
       owners = [
         ...new Set([
@@ -126,6 +126,7 @@ export class JournalService {
     );
     return {
       scope,
+      ...(includeSharing ? { sharing } : {}),
       albumVersion: createHash('sha256').update(JSON.stringify(albums)).digest('hex'),
       version: createHash('sha256')
         .update(JSON.stringify([scope, rows, albums]))

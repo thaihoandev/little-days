@@ -410,8 +410,12 @@ class AppController {
     res.setHeader('Cache-Control', 'private, no-cache');
     await streamObject(res, key, 'webp');
   }
-  @Get('journal-state') async journalState(@Req() req: UserRequest) {
-    return journal.state(req.userId);
+  @Get('journal-state') async journalState(
+    @Req() req: UserRequest,
+    @Query('sharing') sharing?: string,
+  ) {
+    z.enum(['1']).optional().parse(sharing);
+    return journal.state(req.userId, sharing === '1');
   }
   @Get('holidays') async holidays(@Query('year') year: unknown) {
     return { items: holidaysForYear(year) };

@@ -197,6 +197,9 @@ try {
       await expect(
         form.getByRole('button', { name: 'Vị trí hiện tại', exact: true }),
       ).toBeEnabled();
+      await expect(
+        form.getByRole('status').filter({ hasText: 'Thiết bị báo sai số' }),
+      ).toBeVisible();
       await form.getByRole('button', { name: 'Lưu dấu mốc', exact: true }).click();
       await expect(form).not.toBeVisible();
       entry = (await (await context.request.get(origin + '/api/journal')).json()).find(

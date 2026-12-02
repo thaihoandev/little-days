@@ -159,46 +159,130 @@ export class TimelineSharing {
   }
   async state(actor: string): Promise<TimelineSharingState> {
     if (await this.deletion.blocked(actor)) throw new NotFoundException();
-    const grants = await this.db.list<TimelineGrant>('timeline-grant', actor);
-    for (const index of await this.db.list<{ id: string }>('timeline-member-index', actor)) {
-      const grant = await this.db.get<TimelineGrant>('timeline-grant', index.id);
-      if (grant?.memberId === actor) grants.push(grant);
-    }
-    const visible: TimelineGrant[] = [];
-    for (const grant of grants)
-      if ((await this.account(grant.timelineOwner)) && (await this.account(grant.memberId))) {
-        const owner = await profileView(this.db, grant.timelineOwner, grant.ownerLabel),
-          member = await profileView(this.db, grant.memberId, grant.memberLabel);
-        visible.push({
+    // Read membership/profile/account data in batches, never a cache of access rights.
+    const decode = <T>(value: unknown): T =>
+      (typeof value === 'string' ? JSON.parse(value) : value) as T;
+    const primary = await this.db.query(
+      "SELECT kind,id,owner,payload FROM records WHERE (kind='timeline-grant' AND (owner=? OR id IN (SELECT id FROM records WHERE kind='timeline-member-index' AND owner=?))) OR (kind='timeline-space' AND owner=?) ORDER BY kind,id",
+      [actor, actor, actor],
+    );
+    const grants = primary
+      .filter((r) => r.kind === 'timeline-grant')
+      .map((r) => decode<TimelineGrant>(r.payload))
+      .filter((g) => g.timelineOwner === actor || g.memberId === actor);
+    const candidates = [
+      ...new Set([
+        actor,
+        ...grants
+          .filter((g) => g.memberId === actor && g.state === 'active')
+          .map((g) => g.timelineOwner),
+      ]),
+    ].sort();
+    const incoming = candidates.filter((id) => id !== actor);
+    const extra = incoming.length
+      ? await this.db.query(
+          "SELECT payload FROM records WHERE kind='timeline-grant' AND owner IN (" +
+            incoming.map(() => '?').join(',') +
+            ') ORDER BY id',
+          incoming,
+        )
+      : [];
+    const allGrants = [
+      ...new Map(
+        [...grants, ...extra.map((r) => decode<TimelineGrant>(r.payload))].map((g) => [g.id, g]),
+      ).values(),
+    ];
+    const people = [
+      ...new Set([actor, ...allGrants.flatMap((g) => [g.timelineOwner, g.memberId])]),
+    ].sort();
+    const rows = await this.db.query(
+      'SELECT r.kind,r.id,r.owner,r.payload,d.owner AS deleted_owner FROM records r LEFT JOIN account_deletions d ON d.owner=r.owner WHERE r.owner IN (' +
+        people.map(() => '?').join(',') +
+        ") AND r.kind IN ('account','profile','timeline-space') ORDER BY r.kind,r.id",
+      people,
+    );
+    const accounts = new Map(
+      rows
+        .filter((r) => r.kind === 'account' && !r.deleted_owner)
+        .map((r) => [String(r.owner), decode<Account>(r.payload)]),
+    );
+    const live = (id: string) => {
+      const account = accounts.get(id);
+      return !!account && !account.deletingAt;
+    };
+    const profiles = new Map(
+      rows
+        .filter((r) => r.kind === 'profile' && r.id === r.owner)
+        .map((r) => [
+          String(r.owner),
+          decode<import('./profile-view.js').StoredProfile>(r.payload),
+        ]),
+    );
+    const profile = (id: string, fallback: string) => {
+      const p = profiles.get(id);
+      return {
+        displayName: p?.displayName || fallback,
+        profileRevision: p?.revision ?? -1,
+        ...(p?.avatar ? { avatarUrl: '/api/profiles/' + id + '/avatar?v=' + p.avatar.id } : {}),
+      };
+    };
+    const metadata = new Map(
+      rows
+        .filter((r) => r.kind === 'timeline-space' && r.id === r.owner)
+        .map((r) => [String(r.owner), decode<{ title: string }>(r.payload)]),
+    );
+    const visible = grants
+      .filter((g) => live(g.timelineOwner) && live(g.memberId))
+      .map((grant) => {
+        const owner = profile(grant.timelineOwner, grant.ownerLabel),
+          member = profile(grant.memberId, grant.memberLabel);
+        return {
           ...grant,
           ownerLabel: owner.displayName,
           memberLabel: member.displayName,
           ...(grant.state === 'active'
             ? { ownerAvatarUrl: owner.avatarUrl, memberAvatarUrl: member.avatarUrl }
             : {}),
-        });
-      }
+        };
+      });
     const ids = [
-      ...new Set([
-        actor,
-        ...visible
+      ...new Set(
+        visible
           .filter((g) => g.memberId === actor && g.state === 'active')
           .map((g) => g.timelineOwner),
-      ]),
-    ];
-    ids.sort();
-    const spaces = await Promise.all(
-      ids.filter((id) => id !== actor).map((id) => this.space(actor, id)),
-    );
-    if (await hasSharedHistory(this.db, actor)) spaces.push(await this.space(actor, actor));
-    spaces.sort((a, b) => a.id.localeCompare(b.id));
-    spaces.unshift(await this.space(actor, privateSpaceId(actor)));
-    return {
-      ownId: actor,
-      grants: visible,
-      spaces,
-    };
+      ),
+    ].filter((id) => id !== actor);
+    if (
+      primary.some(
+        (r) => r.owner === actor && (r.kind === 'timeline-space' || r.kind === 'timeline-grant'),
+      )
+    )
+      ids.push(actor);
+    const spaces: TimelineSpace[] = ids.sort().map((id) => ({
+      id,
+      title: metadata.get(id)?.title || 'Không gian chung',
+      shared: true,
+      members: [
+        ...new Set([
+          id,
+          ...allGrants
+            .filter((g) => g.timelineOwner === id && g.state === 'active' && live(g.memberId))
+            .map((g) => g.memberId),
+        ]),
+      ]
+        .sort()
+        .map((id) => ({ id, ...profile(id, 'Thành viên') })),
+    }));
+    spaces.unshift({
+      id: privateSpaceId(actor),
+      title: 'Không gian riêng',
+      shared: false,
+      members: [{ id: actor, ...profile(actor, 'Bạn') }],
+    });
+    if (await this.deletion.blocked(actor)) throw new NotFoundException();
+    return { ownId: actor, grants: visible, spaces };
   }
+
   async space(actor: string, id: string): Promise<TimelineSpace> {
     if (id === privateSpaceId(actor)) {
       await this.access(actor, actor);

@@ -85,6 +85,57 @@ async function photo() {
   return { buffer, size: buffer.length, originalname: 'shared.png' } as Express.Multer.File;
 }
 
+test('batched sharing state matches access-checked spaces, tracks third-member profiles and removes revoked/deleting members', async () => {
+  const f = await fixture(),
+    [a, b, c] = f.users;
+  try {
+    const ab = await f.journal.sharing.invite(a, { email: f.emails[1] });
+    const ac = await f.journal.sharing.invite(a, { email: f.emails[2] });
+    await f.journal.sharing.change(b, ab.id, { expectedRevision: 0, action: 'accept' });
+    await f.journal.sharing.change(c, ac.id, { expectedRevision: 0, action: 'accept' });
+    const original = f.db.query.bind(f.db);
+    let queries = 0;
+    f.db.query = async (sql, values = []) => {
+      queries++;
+      return original(sql, values);
+    };
+    const first = await f.journal.state(b, true);
+    assert.ok(queries <= 7, 'state read has bounded round trips rather than per-member queries');
+    for (const space of first.sharing!.spaces || [])
+      assert.deepEqual(space, await f.journal.sharing.space(b, space.id));
+    assert.equal(first.sharing!.spaces?.find((s) => s.id === a)?.members.length, 3);
+    await f.db.put('profile', c, c, { displayName: 'Bạn thứ ba', revision: 1 });
+    const changed = await f.journal.state(b, true);
+    assert.notEqual(changed.scope, first.scope);
+    assert.equal(
+      changed.sharing!.spaces?.find((s) => s.id === a)?.members.find((m) => m.id === c)
+        ?.displayName,
+      'Bạn thứ ba',
+    );
+    const account = await f.security.byUser(c);
+    await f.db.put('account', authHash(f.emails[2]), c, {
+      ...account,
+      deletingAt: new Date().toISOString(),
+    });
+    assert.equal(
+      (await f.journal.state(b, true))
+        .sharing!.spaces?.find((s) => s.id === a)
+        ?.members.some((m) => m.id === c),
+      false,
+    );
+    await f.journal.sharing.change(a, ab.id, { expectedRevision: 1 }, true);
+    const revoked = await f.journal.state(b, true);
+    assert.notEqual(revoked.scope, changed.scope);
+    assert.equal(
+      revoked.sharing!.spaces?.some((s) => s.id === a),
+      false,
+    );
+    assert.equal(revoked.sharing!.grants.length, 0);
+  } finally {
+    await f.close();
+  }
+});
+
 test('private space remains private before and after inviting; switching scope fences feed, photos, history and collaborators', async () => {
   const f = await fixture(),
     [a, b] = f.users;

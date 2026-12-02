@@ -71,7 +71,12 @@ import { holidayCategoryNames, type Holiday } from '../../../packages/domain/hol
 import type { ReminderSource, NotificationView } from '../../../packages/domain/reminders.js';
 import { PlanFields } from './PlanFields.js';
 import type { TimelineSpace } from '../../../packages/domain/journal.js';
-type JournalState = { version: string; scope: string; albumVersion?: string };
+type JournalState = {
+  version: string;
+  scope: string;
+  albumVersion?: string;
+  sharing?: TimelineSharingState;
+};
 const recentDashboards = new Map<
   string,
   { state: JournalState; entries: JournalEntry[]; sharing: TimelineSharingState; at: number }
@@ -182,6 +187,7 @@ export default function JournalDashboard({
   } | null>(null);
   const [holidayDraft, setHolidayDraft] = useState<Partial<JournalContent>>();
   const [locationDraft, setLocationDraft] = useState<Partial<JournalContent>>();
+  const [locationHint, setLocationHint] = useState<MilestoneLocation>();
   const [convertingPlan, setConvertingPlan] = useState(false);
   const loadVersion = useRef(0);
   const [contentVersion, setContentVersion] = useState(0);
@@ -334,7 +340,9 @@ export default function JournalDashboard({
     const cacheKey =
       userId + ':' + (paged ? 'paged' : 'full') + ':' + (separateSpaces ? 'spaces-v2' : 'legacy');
     const load = async () => {
-      const stamp = sharedPlansReady ? await api<JournalState>('/journal-state') : undefined;
+      const stamp = sharedPlansReady
+        ? await api<JournalState>('/journal-state?sharing=1')
+        : undefined;
       const cached = recentDashboards.get(cacheKey);
       if (stamp?.albumVersion && (!cached || cached.state.albumVersion !== stamp.albumVersion))
         await onRefreshAlbums?.(!!cached);
@@ -343,7 +351,7 @@ export default function JournalDashboard({
           ? ([cached.entries, cached.sharing] as const)
           : await Promise.all([
               paged ? Promise.resolve([]) : api<JournalEntry[]>('/journal'),
-              readSharing(),
+              stamp?.sharing ? Promise.resolve(stamp.sharing) : readSharing(),
             ]);
       return { result, stamp };
     };
@@ -380,7 +388,9 @@ export default function JournalDashboard({
     if (refreshBusy.current) return;
     refreshBusy.current = true;
     try {
-      const stamp = sharedPlansReady ? await api<JournalState>('/journal-state') : undefined;
+      const stamp = sharedPlansReady
+        ? await api<JournalState>(background ? '/journal-state' : '/journal-state?sharing=1')
+        : undefined;
       if (background && sharingReady && stamp && stamp.version === syncState.current?.version)
         return;
       if (stamp && syncState.current && stamp.scope !== syncState.current.scope) {
@@ -398,7 +408,7 @@ export default function JournalDashboard({
       }
       const [data, state] = await Promise.all([
         paged ? Promise.resolve([]) : api<JournalEntry[]>('/journal'),
-        readSharing(),
+        stamp?.sharing ? Promise.resolve(stamp.sharing) : readSharing(),
       ]);
       if (version !== loadVersion.current) return;
       setEntries(data);
@@ -1818,12 +1828,11 @@ export default function JournalDashboard({
           }}
           onAddAtProvince={(province) => {
             setMapOpen(false);
-            setLocationDraft({
-              location: {
-                label: province.name,
-                latitude: province.lat,
-                longitude: province.lng,
-              },
+            setLocationDraft(undefined);
+            setLocationHint({
+              label: province.name,
+              latitude: province.lat,
+              longitude: province.lng,
             });
             setEditing(null);
           }}
@@ -1871,6 +1880,7 @@ export default function JournalDashboard({
                 userId
           }
           initial={editing}
+          locationHint={editing === null ? locationHint : undefined}
           draft={editing === null ? { ...holidayDraft, ...locationDraft } : undefined}
           initialKind={newKind}
           date={selected}
@@ -1880,6 +1890,7 @@ export default function JournalDashboard({
             setConvertingPlan(false);
             setHolidayDraft(undefined);
             setLocationDraft(undefined);
+            setLocationHint(undefined);
           }}
           onUpdated={update}
           onSaved={(entry) => {
@@ -1889,6 +1900,7 @@ export default function JournalDashboard({
             setConvertingPlan(false);
             setHolidayDraft(undefined);
             setLocationDraft(undefined);
+            setLocationHint(undefined);
             setSelected(entry.date);
             setMonth(entry.date.slice(0, 7));
           }}

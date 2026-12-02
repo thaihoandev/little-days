@@ -399,6 +399,7 @@ try {
       await expect(page.locator('.timeline-map-panel')).toHaveCount(1);
       await page.getByRole('button', { name: 'Mở rộng bản đồ', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: 'Bản đồ kỉ niệm', exact: true });
+      await dialog.getByRole('tab', { name: 'Dấu chân Việt Nam', exact: true }).click();
       await dialog.locator('.vietnam-svg-map > path[aria-label="Hà Nội"]').click();
       await expect(dialog.locator('.inspector-entries-list .inspector-entry-row')).toHaveCount(16);
       const selectors = [

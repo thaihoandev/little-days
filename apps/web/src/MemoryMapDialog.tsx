@@ -1,8 +1,9 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { Compass, Footprints, Map as MapIcon, X } from 'lucide-react';
+import { Compass, Footprints, MapPin, Search, X } from 'lucide-react';
 import type { JournalEntry, MilestoneLocation } from '../../../packages/domain/journal.js';
 import type { ProvinceInfo } from '../../../packages/domain/vietnam-provinces.js';
 import { useBodyScrollLock } from './Overlays.js';
+import { isMapLocation } from '../../../packages/domain/map-geography.js';
 const VietnamFootprintMap = lazy(() =>
   import('./VietnamFootprintMap.js').then((module) => ({ default: module.VietnamFootprintMap })),
 );
@@ -24,8 +25,18 @@ export function MemoryMapDialog({
 }) {
   useBodyScrollLock();
   const dialog = useRef<HTMLDialogElement>(null);
-  const [activeTab, setActiveTab] = useState<'footprint' | 'satellite'>(
-    selected ? 'satellite' : 'footprint',
+  const [activeTab, setActiveTab] = useState<'footprint' | 'satellite'>('satellite');
+  const [query, setQuery] = useState('');
+  const [focused, setFocused] = useState(selected);
+  const located = entries.filter((e) => isMapLocation(e.location));
+  const normalized = (text: string) =>
+    text
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .toLocaleLowerCase('vi');
+  const visible = located.filter((e) =>
+    normalized(e.title + ' ' + e.location?.label).includes(normalized(query.trim())),
   );
 
   useEffect(() => {
@@ -51,22 +62,22 @@ export function MemoryMapDialog({
             <button
               type="button"
               role="tab"
-              aria-selected={activeTab === 'footprint'}
-              className={`map-tab-btn ${activeTab === 'footprint' ? 'active' : ''}`}
-              onClick={() => setActiveTab('footprint')}
-            >
-              <Footprints size={15} />
-              Dấu chân Việt Nam
-            </button>
-            <button
-              type="button"
-              role="tab"
               aria-selected={activeTab === 'satellite'}
               className={`map-tab-btn ${activeTab === 'satellite' ? 'active' : ''}`}
               onClick={() => setActiveTab('satellite')}
             >
               <Compass size={15} />
               Bản đồ địa điểm
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'footprint'}
+              className={`map-tab-btn ${activeTab === 'footprint' ? 'active' : ''}`}
+              onClick={() => setActiveTab('footprint')}
+            >
+              <Footprints size={15} />
+              Dấu chân Việt Nam
             </button>
           </div>
         </div>
@@ -84,14 +95,52 @@ export function MemoryMapDialog({
           />
         </Suspense>
       ) : (
-        <>
+        <div className="memory-map-world">
           <Suspense fallback={<p>Đang mở bản đồ…</p>}>
-            <MemoryMap entries={entries} selected={selected} onOpen={onOpen} />
+            <MemoryMap entries={entries} selected={focused} onOpen={onOpen} />
           </Suspense>
-          {!entries.some((e) => e.location) && (
-            <p className="muted small">Thêm địa điểm trong dấu mốc để ghim kỉ niệm lên bản đồ.</p>
-          )}
-        </>
+          <aside className="world-map-places" aria-label="Địa điểm kỉ niệm trên thế giới">
+            <header>
+              <Compass size={18} />
+              <strong>Đi qua cùng nhau</strong>
+              <small>{located.length} dấu mốc · Toàn thế giới</small>
+            </header>
+            <label className="world-map-search">
+              <Search size={16} />
+              <input
+                aria-label="Tìm kỉ niệm trên bản đồ"
+                placeholder="Tìm trong các ghim đã lưu…"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </label>
+            <div className="world-map-place-list">
+              {visible.map((entry) => (
+                <button
+                  key={entry.id}
+                  type="button"
+                  className="world-map-place"
+                  onClick={() => setFocused(entry.location)}
+                >
+                  <MapPin size={16} />
+                  <span>
+                    <strong>{entry.title}</strong>
+                    <small>
+                      {entry.location?.label || 'Địa điểm đã ghim'} · {entry.date}
+                    </small>
+                  </span>
+                </button>
+              ))}
+              {!visible.length && (
+                <p className="muted small">
+                  {located.length
+                    ? 'Không thấy ghim phù hợp.'
+                    : 'Chọn một điểm trên bản đồ khi thêm dấu mốc. Tên địa điểm không tự tạo ghim.'}
+                </p>
+              )}
+            </div>
+          </aside>
+        </div>
       )}
     </dialog>
   );

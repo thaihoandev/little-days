@@ -6,12 +6,15 @@ export function LocationFields({
   value,
   onChange,
   disabled,
+  initialCenter,
 }: {
   value?: MilestoneLocation | null;
   onChange: (value: MilestoneLocation | null) => void;
   disabled: boolean;
+  initialCenter?: MilestoneLocation | null;
 }) {
   const [error, setError] = useState(''),
+    [accuracy, setAccuracy] = useState<number | null>(null),
     [locating, setLocating] = useState(false),
     [label, setLabel] = useState(value?.label || '');
   const active = useRef(true),
@@ -30,8 +33,11 @@ export function LocationFields({
     };
   }, []);
   const pick = (point: MilestoneLocation) => {
-    if (!latest.current.disabled)
+    if (!latest.current.disabled) {
+      setError('');
+      setAccuracy(null);
       latest.current.onChange({ ...point, label: latest.current.label });
+    }
   };
   return (
     <fieldset className="location-fields" disabled={disabled}>
@@ -46,13 +52,22 @@ export function LocationFields({
           aria-label="Tên địa điểm"
           value={label}
           maxLength={200}
-          placeholder="Quán cà phê, nơi hẹn đầu…"
+          placeholder="Tên gợi nhớ · chọn ghim trên bản đồ bên dưới"
           onChange={(e) => {
             setLabel(e.target.value);
             if (value) onChange({ ...value, label: e.target.value });
           }}
         />
       </label>
+      <small className="muted">
+        Tên chỉ là nhãn, không tự tìm địa chỉ. Chọn đúng nơi trên bản đồ, ở bất kỳ quốc gia nào.
+      </small>
+      {!value && initialCenter && (
+        <p role="status">
+          Đang xem khu vực {initialCenter.label}. Chọn ghim cụ thể; tâm khu vực chưa được lưu thành
+          địa điểm.
+        </p>
+      )}
       <div className="location-pick-status">
         <p role="status">
           {value
@@ -80,6 +95,7 @@ export function LocationFields({
                   latitude: Math.max(-85, Math.min(85, p.coords.latitude)),
                   longitude: p.coords.longitude,
                 });
+                if (Number.isFinite(p.coords.accuracy)) setAccuracy(Math.round(p.coords.accuracy));
                 setLocating(false);
               },
               () => {
@@ -88,7 +104,7 @@ export function LocationFields({
                   setLocating(false);
                 }
               },
-              { enableHighAccuracy: false, timeout: 12000, maximumAge: 60000 },
+              { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 },
             );
           }}
         >
@@ -102,6 +118,7 @@ export function LocationFields({
             title="Bỏ địa điểm"
             onClick={() => {
               onChange(null);
+              setAccuracy(null);
               setLabel('');
             }}
           >
@@ -109,13 +126,25 @@ export function LocationFields({
           </button>
         )}
       </div>
+      {accuracy !== null && (
+        <p className="small muted" role="status">
+          Thiết bị báo sai số khoảng{' '}
+          {accuracy >= 1000 ? (accuracy / 1000).toFixed(1) + ' km' : accuracy + ' m'}. Kiểm tra ghim
+          và chạm bản đồ để chỉnh nếu cần.
+        </p>
+      )}
       {error && (
         <p className="error small" role="alert">
           {error}
         </p>
       )}
       <Suspense fallback={<p>Đang mở bản đồ…</p>}>
-        <MemoryMap selected={value} onPick={pick} disabled={disabled} />
+        <MemoryMap
+          selected={value}
+          initialCenter={initialCenter}
+          onPick={pick}
+          disabled={disabled}
+        />
       </Suspense>
     </fieldset>
   );

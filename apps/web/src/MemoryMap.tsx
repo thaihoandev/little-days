@@ -4,16 +4,23 @@ import * as L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { thumbnailUrl } from './thumbnail.js';
 import type { JournalEntry, MilestoneLocation } from '../../../packages/domain/journal.js';
+import {
+  isMapLocation,
+  mapCoordinates,
+  longitudeNear,
+} from '../../../packages/domain/map-geography.js';
 
 export default function MemoryMap({
   entries = [],
   selected,
+  initialCenter,
   onPick,
   onOpen,
   disabled = false,
 }: {
   entries?: JournalEntry[];
   selected?: MilestoneLocation | null;
+  initialCenter?: MilestoneLocation | null;
   onPick?: (point: MilestoneLocation) => void;
   onOpen?: (entry: JournalEntry) => void;
   disabled?: boolean;
@@ -23,25 +30,32 @@ export default function MemoryMap({
     mapRef = useRef<L.Map | null>(null);
   const markers = useRef<L.LayerGroup | null>(null),
     pin = useRef<L.CircleMarker | null>(null);
+  const geographicMarkers = useRef<{ marker: L.Marker; point: MilestoneLocation }[]>([]);
+  const selectedLocation = useRef(selected);
+  selectedLocation.current = selected;
   const fitted = useRef(''),
     callbacks = useRef({ onPick, onOpen, disabled });
   callbacks.current = { onPick, onOpen, disabled };
   const [error, setError] = useState(''),
     [zoom, setZoom] = useState(5);
-  const markerSignature = entries.map((entry) => entry.id + ':' + entry.revision).join('|');
+  const located = entries.filter((e) => isMapLocation(e.location));
+  const coordinates = mapCoordinates(located.map((e) => e.location!));
+  const markerSignature = located
+    .map((entry) =>
+      [entry.id, entry.revision, entry.location?.latitude, entry.location?.longitude].join(':'),
+    )
+    .join('|');
   const fit = () => {
-    const points = entries
-      .filter((e) => e.location)
-      .map((e) => [e.location!.latitude, e.location!.longitude] as L.LatLngTuple);
+    const points = coordinates;
     if (points.length)
       mapRef.current?.fitBounds(L.latLngBounds(points), {
         padding: [45, 45],
         maxZoom: 13,
         animate: false,
       });
-    else if (selected)
+    else if (isMapLocation(selected))
       mapRef.current?.setView([selected.latitude, selected.longitude], 13, { animate: false });
-    else mapRef.current?.setView([16.05, 108.2], 5, { animate: false });
+    else mapRef.current?.fitWorld({ animate: false });
   };
   useEffect(() => {
     const map = L.map(host.current!, {
@@ -51,11 +65,14 @@ export default function MemoryMap({
       zoomAnimation: false,
       fadeAnimation: false,
       markerZoomAnimation: false,
-    }).setView([16.05, 108.2], 5);
+      worldCopyJump: true,
+    }).fitWorld({ animate: false });
     mapRef.current = map;
+    if (isMapLocation(initialCenter) && !isMapLocation(selected))
+      map.setView([initialCenter.latitude, initialCenter.longitude], 8, { animate: false });
     markers.current = L.layerGroup().addTo(map);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      minZoom: 2,
+      minZoom: 0,
       maxZoom: 19,
       keepBuffer: 1,
       updateWhenIdle: true,
@@ -65,6 +82,19 @@ export default function MemoryMap({
       .on('tileerror', () => setError('Chưa tải được nền bản đồ. Các dấu mốc đã lưu vẫn được giữ.'))
       .addTo(map);
     map.on('zoomend', () => setZoom(map.getZoom()));
+    setZoom(map.getZoom());
+    map.on('moveend', () => {
+      // Reposition overlays to the visible world copy without rebuilding images/popups.
+      const center = map.getCenter().lng;
+      for (const { marker, point } of geographicMarkers.current) {
+        const longitude = longitudeNear(point.longitude, center);
+        if (marker.getLatLng().lng !== longitude) marker.setLatLng([point.latitude, longitude]);
+      }
+      if (pin.current && isMapLocation(selectedLocation.current)) {
+        const point = selectedLocation.current;
+        pin.current.setLatLng([point.latitude, longitudeNear(point.longitude, center)]);
+      }
+    });
     map.on('click', (event) => {
       if (callbacks.current.disabled) return;
       callbacks.current.onPick?.({
@@ -80,6 +110,7 @@ export default function MemoryMap({
       map.remove();
       mapRef.current = null;
       markers.current = null;
+      geographicMarkers.current = [];
       pin.current = null;
       fitted.current = '';
     };
@@ -88,10 +119,12 @@ export default function MemoryMap({
     const layer = markers.current;
     if (!layer) return;
     layer.clearLayers();
+    geographicMarkers.current = [];
     const grouped = new Map<string, JournalEntry[]>();
-    for (const entry of entries)
+    const positions = new Map(located.map((entry, i) => [entry.id, coordinates[i]]));
+    for (const entry of located)
       if (entry.location) {
-        const key = entry.location.latitude.toFixed(5) + ',' + entry.location.longitude.toFixed(5);
+        const key = entry.location.latitude + ',' + entry.location.longitude;
         grouped.set(key, [...(grouped.get(key) || []), entry]);
       }
     for (const group of grouped.values()) {
@@ -169,7 +202,7 @@ export default function MemoryMap({
         row.onclick = () => callbacks.current.onOpen?.(item);
         popup.append(row);
       }
-      L.marker([entry.location!.latitude, entry.location!.longitude], {
+      const marker = L.marker(positions.get(entry.id)!, {
         icon: L.divIcon({
           html: icon,
           className: 'memory-photo-pin',
@@ -184,6 +217,7 @@ export default function MemoryMap({
       })
         .addTo(layer)
         .bindPopup(popup);
+      geographicMarkers.current.push({ marker, point: entry.location! });
     }
     const signature = [...grouped.keys()].sort().join('|');
     if (fitted.current !== signature) {
@@ -196,16 +230,20 @@ export default function MemoryMap({
     if (!map) return;
     pin.current?.remove();
     pin.current = null;
-    if (!selected) return;
+    if (!isMapLocation(selected)) return;
+    const point: L.LatLngTuple = [
+      selected.latitude,
+      longitudeNear(selected.longitude, map.getCenter().lng),
+    ];
     if (onPick)
-      pin.current = L.circleMarker([selected.latitude, selected.longitude], {
+      pin.current = L.circleMarker(point, {
         radius: 10,
         color: '#fff',
         weight: 3,
         fillColor: '#6c8052',
         fillOpacity: 1,
       }).addTo(map);
-    map.setView([selected.latitude, selected.longitude], Math.max(map.getZoom(), 13), {
+    map.setView(point, Math.max(map.getZoom(), 13), {
       animate: false,
     });
   }, [selected?.latitude, selected?.longitude, !!onPick]);

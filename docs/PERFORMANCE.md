@@ -1,5 +1,9 @@
 # Upload phục hồi và thư viện lớn
 
+## Request Hôm nay — 02/12/2026
+
+Đã loại mount kép khi redirect `/` → `/today`, gộp GET đang chạy và đọc trạng thái chia sẻ theo lô. Fixture trước/sau: `/journal` 2 → 1, `/timeline-sharing` 2 → 0; SQL cho state của chủ/thành viên không gian chung 23/29 → 6/7. Fingerprint nền vẫn nhỏ và kiểm tra quyền mỗi lần tái sử dụng cache. Xem [phạm vi đo, fallback và bản đồ](READS_AND_WORLD_MAP.md); đây không phải kết quả đo độ trễ production.
+
 ## Form dấu mốc — 11/11/2026
 
 - Preview và upload dùng chung bước chuẩn bị ảnh theo File. Giữ hàng đợi decode một ảnh và upload tối đa hai ảnh đồng thời như trước. Không tăng độ song song hoặc thay receipt/CAS.
@@ -83,11 +87,11 @@ Chạy `node --import tsx scripts/benchmark-library.ts`. Chỉ tạo SQLite/dữ
 
 Fixture: 12 album × 20 trang × 60 phần tử, 450 dấu mốc, 3.000 metadata ảnh. Năm mẫu đo cho mỗi đường đọc; số liệu một lượt chạy local:
 
-| Đường đọc | Payload trước | Payload trang đầu sau | Giảm payload | Thời gian xử lý p50 trước/sau |
-| --- | ---: | ---: | ---: | ---: |
-| Danh sách album | 10.366.777 B | 762.685 B | 92,6% | 159 / 116 ms |
-| Timeline | 3.403.241 B | 151.486 B | 95,5% | 38 / 91 ms |
-| Thư viện ảnh | 13.770.040 B | 26.711 B | 99,8% | 184 / 76 ms |
+| Đường đọc       | Payload trước | Payload trang đầu sau | Giảm payload | Thời gian xử lý p50 trước/sau |
+| --------------- | ------------: | --------------------: | -----------: | ----------------------------: |
+| Danh sách album |  10.366.777 B |             762.685 B |        92,6% |                  159 / 116 ms |
+| Timeline        |   3.403.241 B |             151.486 B |        95,5% |                    38 / 91 ms |
+| Thư viện ảnh    |  13.770.040 B |              26.711 B |        99,8% |                   184 / 76 ms |
 
 Timeline mới thêm hợp nhất album và thống kê phía server; CPU truy vấn không nhanh hơn phép đọc journal cũ. Lợi ích chính là giảm dữ liệu truyền/xử lý ở trình duyệt. Các số này không phải đo tốc độ mạng hoặc công suất production, không bao gồm bytes tải ảnh và không loại bỏ cold start của host.
 

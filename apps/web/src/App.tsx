@@ -343,7 +343,7 @@ export default function App() {
         />
       </Suspense>
     );
-  if (loading || openingAlbum)
+  if (loading || openingAlbum || (pathname === '/' && !pairToken && !token && !authLink))
     return (
       <div className="loading-screen">
         <span className="wordmark">

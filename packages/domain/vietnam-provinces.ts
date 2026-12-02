@@ -806,12 +806,25 @@ export function detectProvince(entry: JournalEntry): string | null {
     return 'da-nang';
   if (y >= 6 && y <= 13 && x >= 110 && x <= 118 && islandLabel.includes('truong sa'))
     return 'khanh-hoa';
-  if (y >= 8.2 && y <= 23.6 && x >= 102 && x <= 110) {
-    const label = normalizeVietnamese(entry.location.label || '');
-    const named = VIETNAM_PROVINCES.find((p) =>
-      p.aliases.some((a) => normalizeVietnamese(a) === label),
-    );
-    if (named) return named.id;
+  // Simplified coastlines can miss an island shore. Accept an exact place label
+  // only within 3 km of that province's geometry, never anywhere in Vietnam.
+  const named = VIETNAM_PROVINCES.find((p) =>
+    p.aliases.some((a) => normalizeVietnamese(a) === islandLabel),
+  );
+  if (named) {
+    const scaleX = 111.32 * Math.cos((y * Math.PI) / 180),
+      scaleY = 111.32;
+    for (const ring of provinceRings[named.id] || []) {
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const ax = (ring[j][0] - x) * scaleX,
+          ay = (ring[j][1] - y) * scaleY;
+        const dx = (ring[i][0] - ring[j][0]) * scaleX,
+          dy = (ring[i][1] - ring[j][1]) * scaleY;
+        const length = dx * dx + dy * dy;
+        const t = length ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / length)) : 0;
+        if (Math.hypot(ax + t * dx, ay + t * dy) <= 3) return named.id;
+      }
+    }
   }
   return null;
 }
