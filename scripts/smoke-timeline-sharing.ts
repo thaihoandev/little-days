@@ -77,6 +77,13 @@ try {
           multipart: { file: { name: 'anh-chung.png', mimeType: 'image/png', buffer: image } },
         })
       ).json();
+      // A legacy API has neither hydrated metadata nor the sharing endpoint.
+      await a.route('**/api/journal-state?sharing=1', async (route) => {
+        const response = await route.fetch();
+        const value = await response.json();
+        delete value.sharing;
+        await route.fulfill({ response, json: value });
+      });
       await a.route('**/api/timeline-sharing', (route) =>
         route.fulfill({
           status: 404,
@@ -90,6 +97,7 @@ try {
         a.getByRole('button', { name: 'Chia sẻ dòng thời gian', exact: true }),
       ).toBeDisabled();
       await a.unroute('**/api/timeline-sharing');
+      await a.unroute('**/api/journal-state?sharing=1');
       await a.evaluate(() => window.dispatchEvent(new Event('focus')));
       await expect(
         a.getByRole('button', { name: 'Chia sẻ dòng thời gian', exact: true }),

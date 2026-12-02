@@ -92,18 +92,21 @@ try {
           data: { ...base, title: 'Ngày riêng của An' },
         })
       ).json();
-      let reached!: () => void, release!: () => void;
-      const started = new Promise<void>((resolve) => (reached = resolve)),
-        resume = new Promise<void>((resolve) => (release = resolve));
+      let started = false,
+        release!: () => void;
+      const resume = new Promise<void>((resolve) => (release = resolve));
+      const sharingMetadata = (url: URL) =>
+        url.pathname === '/api/timeline-sharing' ||
+        (url.pathname === '/api/journal-state' && url.searchParams.get('sharing') === '1');
       const delaySharing = async (route: import('@playwright/test').Route) => {
-        reached();
+        started = true;
         await resume;
         await route.continue();
       };
-      await page.route('**/api/timeline-sharing', delaySharing);
+      await page.route(sharingMetadata, delaySharing);
       try {
         await page.goto(origin + '/today');
-        await started;
+        await expect.poll(() => started).toBe(true);
         await page.getByRole('button', { name: 'Thêm dấu mốc', exact: true }).click();
         await expect(page.getByRole('dialog', { name: 'Thêm dấu mốc', exact: true })).toHaveCount(
           0,
@@ -123,7 +126,7 @@ try {
         assert.equal(slowEntry.visibility, 'private');
       } finally {
         release();
-        await page.unroute('**/api/timeline-sharing', delaySharing);
+        await page.unroute(sharingMetadata, delaySharing);
       }
       const grant = await (
         await a.request.post(origin + '/api/timeline-sharing', { data: { email: bob.email } })
