@@ -14,6 +14,7 @@ export default function MemoryMap({
   entries = [],
   selected,
   initialCenter,
+  focusRevision = 0,
   onPick,
   onOpen,
   disabled = false,
@@ -21,6 +22,7 @@ export default function MemoryMap({
   entries?: JournalEntry[];
   selected?: MilestoneLocation | null;
   initialCenter?: MilestoneLocation | null;
+  focusRevision?: number;
   onPick?: (point: MilestoneLocation) => void;
   onOpen?: (entry: JournalEntry) => void;
   disabled?: boolean;
@@ -246,7 +248,7 @@ export default function MemoryMap({
     map.setView(point, Math.max(map.getZoom(), 13), {
       animate: false,
     });
-  }, [selected?.latitude, selected?.longitude, !!onPick]);
+  }, [selected?.latitude, selected?.longitude, !!onPick, focusRevision]);
   return (
     <div className="memory-map-wrap">
       <div className="map-tools" role="group" aria-label="Điều khiển bản đồ">

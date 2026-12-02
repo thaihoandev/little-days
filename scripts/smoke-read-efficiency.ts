@@ -173,6 +173,23 @@ try {
       const marker = map.locator('.memory-photo-pin[title="London fixture"]');
       await marker.click();
       await expect(map.locator('.leaflet-popup-content')).toContainText('London fixture');
+      if (!baseline) {
+        const london = map.locator('.world-map-place').filter({ hasText: 'London fixture' });
+        const centered = () =>
+          marker.evaluate((e) => {
+            const point = e.getBoundingClientRect(),
+              box = e.closest('.memory-map')!.getBoundingClientRect();
+            return Math.abs(point.x + point.width / 2 - (box.x + box.width / 2));
+          });
+        await london.click();
+        await expect.poll(centered).toBeLessThan(3);
+        await map.locator('.memory-map').focus();
+        await page.keyboard.press('ArrowRight');
+        await expect.poll(centered).toBeGreaterThan(20);
+        await london.click();
+        await expect.poll(centered).toBeLessThan(3);
+        await map.getByRole('button', { name: 'Xem toàn bộ vị trí', exact: true }).click();
+      }
       assert.ok(
         await map.evaluate((e) => e.scrollHeight <= e.clientHeight + 2),
         'map dialog itself stays within viewport',

@@ -28,6 +28,7 @@ export function MemoryMapDialog({
   const [activeTab, setActiveTab] = useState<'footprint' | 'satellite'>('satellite');
   const [query, setQuery] = useState('');
   const [focused, setFocused] = useState(selected);
+  const [focusRevision, setFocusRevision] = useState(0);
   const located = entries.filter((e) => isMapLocation(e.location));
   const normalized = (text: string) =>
     text
@@ -97,7 +98,12 @@ export function MemoryMapDialog({
       ) : (
         <div className="memory-map-world">
           <Suspense fallback={<p>Đang mở bản đồ…</p>}>
-            <MemoryMap entries={entries} selected={focused} onOpen={onOpen} />
+            <MemoryMap
+              entries={entries}
+              selected={focused}
+              focusRevision={focusRevision}
+              onOpen={onOpen}
+            />
           </Suspense>
           <aside className="world-map-places" aria-label="Địa điểm kỉ niệm trên thế giới">
             <header>
@@ -120,7 +126,10 @@ export function MemoryMapDialog({
                   key={entry.id}
                   type="button"
                   className="world-map-place"
-                  onClick={() => setFocused(entry.location)}
+                  onClick={() => {
+                    setFocused(entry.location);
+                    setFocusRevision((value) => value + 1);
+                  }}
                 >
                   <MapPin size={16} />
                   <span>
