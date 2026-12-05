@@ -1,3 +1,5 @@
+import { journalMedia } from './JournalClip.js';
+import { thumbnailUrl } from './thumbnail.js';
 import { useEffect, useRef, useState } from 'react';
 import { X, Send, Trash2, RotateCcw, History, MessageCircle } from 'lucide-react';
 import type {
@@ -13,6 +15,8 @@ const actions: Record<string, string> = {
   create: 'Tạo dấu mốc',
   edit: 'Sửa nội dung',
   photo: 'Thêm ảnh',
+  clip: 'Thêm clip',
+  'remove-clip': 'Gỡ clip',
   'remove-photo': 'Gỡ ảnh',
   trash: 'Chuyển vào thùng rác',
   restore: 'Lấy lại từ thùng rác',
@@ -241,7 +245,8 @@ export function JournalDetails({
                   {v.actorName} · {new Date(v.createdAt).toLocaleString('vi-VN')}
                 </p>
                 <span>
-                  {v.snapshot.title} · {v.snapshot.assets.length} ảnh
+                  {v.snapshot.title} · {v.snapshot.assets.length} ảnh ·{' '}
+                  {v.snapshot.clips?.length || 0} clip
                 </span>
               </div>
               <button className="button quiet" disabled={busy} onClick={() => setPreview(v)}>
@@ -254,13 +259,20 @@ export function JournalDetails({
               <h3>{preview.snapshot.title}</h3>
               <p>{preview.snapshot.note}</p>
               <div className="version-photos">
-                {preview.snapshot.assets.map((a, i) => (
+                {journalMedia(preview.snapshot).map((a, i) => (
                   <button
                     key={a.id}
                     aria-label={'Xem ảnh phiên bản ' + (i + 1)}
-                    onClick={() => setPhoto({ photos: preview.snapshot.assets, index: i })}
+                    onClick={() => setPhoto({ photos: journalMedia(preview.snapshot), index: i })}
                   >
-                    <img src={a.url} alt="Ảnh kỉ niệm" />
+                    <img
+                      src={
+                        'posterUrl' in a && typeof a.posterUrl === 'string'
+                          ? a.posterUrl
+                          : thumbnailUrl(a.url)
+                      }
+                      alt={'posterUrl' in a ? 'Ảnh bìa clip' : 'Ảnh kỉ niệm'}
+                    />
                   </button>
                 ))}
               </div>
@@ -382,7 +394,12 @@ export function JournalTrash({
         <div className="journal-trash-list">
           {entries.map((e) => (
             <article key={e.id}>
-              {e.assets[0] && <img src={e.assets[0].url} alt="Ảnh dấu mốc" />}
+              {(e.assets[0] || e.clips?.[0]) && (
+                <img
+                  src={e.assets[0] ? thumbnailUrl(e.assets[0].url) : e.clips![0].posterUrl}
+                  alt="Ảnh dấu mốc"
+                />
+              )}
               <div>
                 <h3>{e.title}</h3>
                 <p>

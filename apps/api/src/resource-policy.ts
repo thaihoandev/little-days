@@ -1,3 +1,4 @@
+import { clipKeys, type JournalClip } from '../../../packages/domain/journal-clips.js';
 import { randomUUID } from 'node:crypto';
 import type { Album, Asset, AudioAsset, ExportJob } from '../../../packages/domain/index.js';
 import { Repository } from './database.js';
@@ -210,6 +211,17 @@ export class ResourcePolicy {
     ))
       for (const asset of (JSON.parse(String(row.payload)) as { snapshot: Album }).snapshot.assets)
         add('journal/' + asset.id + '.jpg', String(row.owner), asset.bytes);
+    for (const row of await this.db.query(
+      "SELECT kind,owner,payload FROM records WHERE kind IN ('journal','journal-version')",
+    )) {
+      const value = JSON.parse(String(row.payload)),
+        entry = row.kind === 'journal' ? value : value.snapshot;
+      for (const c of (entry.clips || []) as JournalClip[]) {
+        const keys = clipKeys(c.id);
+        add(keys[0], String(row.owner), c.bytes);
+        add(keys[1], String(row.owner), c.posterBytes);
+      }
+    }
     for (const row of await this.db.query("SELECT owner,payload FROM records WHERE kind='audio'")) {
       const audio = JSON.parse(String(row.payload)) as AudioAsset;
       add('audio/' + audio.id + '.mp3', String(row.owner), audio.bytes);

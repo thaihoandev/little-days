@@ -1,8 +1,10 @@
 # Trạng thái triển khai Little Days
 
-Ngày cập nhật: **02/12/2026**.
+Ngày cập nhật: **05/12/2026**.
 
 ## Kết quả hiện tại
+
+Ngày 05/12/2026: thêm clip 1–10 giây vào dấu mốc với poster/tự phát có điều kiện, quyền hiện tại cho HTTP Range và vòng đời quota/history/trash/backup/ZIP. Popup ảnh dùng preview 1280 px và chuẩn bị ảnh cạnh bên; card ảnh bỏ viền/padding chồng lớp, crop từ tâm, thống nhất Hôm nay/Lịch/Timeline. Đường media dấu mốc giảm từ 5 truy vấn xuống 1 trên fixture SQLite và PostgreSQL. Có capability gate, không thêm env hay worker cloud; clip chưa đi vào canvas/recap MP4. Xem [hướng dẫn và giới hạn kiểm chứng](SHORT_CLIPS_AND_PHOTO_EXPERIENCE.md). CI/deploy được xác minh riêng theo commit khi bàn giao.
 
 Ngày 02/12/2026: loại mount kép khi mở Hôm nay từ `/`, gộp GET đang chạy, giảm số truy vấn kiểm tra state của không gian chung từ 23/29 xuống 6/7 trên fixture. Bản đồ mặc định dùng tọa độ toàn cầu, xử lý đường đổi ngày/bản sao thế giới, tìm ghim đã lưu và hiển thị sai số GPS; tâm tỉnh chỉ gợi ý vùng xem, không tự lưu thành vị trí. Unit, SQLite/PostgreSQL QA, build/production và các suite UI liên quan đã được kiểm tra; CI/deploy phải xác minh theo commit khi bàn giao. Xem [phạm vi đo và vận hành](READS_AND_WORLD_MAP.md).
 

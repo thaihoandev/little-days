@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { dateString, nextAnnual, type Asset } from './index.js';
+import type { JournalClip } from './journal-clips.js';
 export const locationSchema = z.object({
   label: z.string().trim().max(200),
   latitude: z.number().finite().min(-85).max(85),
@@ -45,6 +46,7 @@ export const defaultTimelineHeading = {
 };
 export type TimelineHeading = z.infer<typeof timelineHeadingSchema> & { revision: number };
 export type JournalEntry = JournalContent & {
+  clips?: JournalClip[];
   visibility?: 'private' | 'shared';
   canChangeSpace?: boolean;
   createdBy?: string;

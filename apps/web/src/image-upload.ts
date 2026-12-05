@@ -11,6 +11,9 @@ export function configureUploads(enabled: boolean) {
   receiptSupport = enabled;
 }
 const preparedFiles = new WeakMap<File, Map<number, Promise<File>>>();
+// Distinct selections may have identical name/size/mtime/bytes. Reserve one receipt per File.
+const receiptOwners = new Map<string, WeakRef<File>>();
+const fileReceiptKeys = new WeakMap<File, Map<string, string>>();
 const memoryReceipts = new Map<string, { id: string; until: number }>();
 /** Decode at most one large image at a time, while other requests can upload concurrently. */
 export function prepareImage(file: File, maxEdge = 1600): Promise<File> {
@@ -78,11 +81,13 @@ export async function uploadImage<T>(
   maxEdge = 1600,
 ): Promise<T> {
   progress?.({ phase: 'prepare', loaded: 0, total: source.size });
-  const file = await prepareUploadImage(source, maxEdge),
+  const clip = path.endsWith('/clips');
+  const file = clip ? source : await prepareUploadImage(source, maxEdge),
     body = new FormData();
   body.append('file', file);
   for (const [key, value] of Object.entries(fields)) body.append(key, value);
-  const reliable = receiptSupport && /^\/(albums|journal|together)\/[0-9a-f-]+\/assets$/.test(path);
+  const reliable =
+    receiptSupport && /^\/(albums|journal|together)\/[0-9a-f-]+\/(assets|clips)$/.test(path);
   let receiptKey = '',
     uploadId = '',
     digestHex = '',
@@ -97,7 +102,23 @@ export async function uploadImage<T>(
     const identityHex = Array.from(new Uint8Array(identity), (b) =>
       b.toString(16).padStart(2, '0'),
     ).join('');
-    receiptKey = 'little-days-upload:' + path + ':' + digestHex + ':' + identityHex;
+    const baseKey = 'little-days-upload:' + path + ':' + digestHex + ':' + identityHex;
+    let selected = fileReceiptKeys.get(source);
+    if (!selected) {
+      selected = new Map();
+      fileReceiptKeys.set(source, selected);
+    }
+    if (!selected.has(baseKey)) {
+      for (const [key, owner] of receiptOwners) if (!owner.deref()) receiptOwners.delete(key);
+      const owner = receiptOwners.get(baseKey)?.deref();
+      const key =
+        (owner && owner !== source) || receiptOwners.size >= 512
+          ? baseKey + ':' + crypto.randomUUID()
+          : baseKey;
+      selected.set(baseKey, key);
+      if (key === baseKey) receiptOwners.set(baseKey, new WeakRef(source));
+    }
+    receiptKey = selected.get(baseKey)!;
     try {
       const old = JSON.parse(sessionStorage.getItem(receiptKey) || 'null');
       uploadId = old && old.until > Date.now() ? old.id : '';
@@ -168,7 +189,10 @@ export async function uploadImage<T>(
       let result: T;
       if (reliable && (attempt > 0 || reused)) {
         const status = await api<{ state: 'missing' | 'pending' | 'completed'; result?: T }>(
-          path.replace(/\/assets$/, '/uploads/') + uploadId + '?sha256=' + digestHex,
+          path.replace(/\/(assets|clips)$/, clip ? '/clip-uploads/' : '/uploads/') +
+            uploadId +
+            '?sha256=' +
+            digestHex,
           { signal: AbortSignal.timeout(20000) },
         );
         if (status.state === 'pending')

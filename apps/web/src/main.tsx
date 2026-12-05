@@ -77,3 +77,5 @@ if (
     void navigator.serviceWorker.register('/sw.js').catch(() => {});
   });
 }
+
+import './media-experience.css';

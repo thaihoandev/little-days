@@ -1,5 +1,15 @@
+import { JournalClip } from './JournalClip.js';
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
-import { X, ImagePlus, MapPin, ChevronDown, CalendarDays, Check, LoaderCircle } from 'lucide-react';
+import {
+  X,
+  ImagePlus,
+  MapPin,
+  ChevronDown,
+  CalendarDays,
+  Check,
+  LoaderCircle,
+  Film,
+} from 'lucide-react';
 import { api } from './api.js';
 import { uploadImage, uploadBatch, prepareUploadImage } from './image-upload.js';
 import { thumbnailUrl } from './thumbnail.js';
@@ -109,35 +119,45 @@ export function JournalPhotoTiles({
   entry: JournalEntry;
   onOpen: (index: number) => void;
 }) {
-  if (!entry.assets.length) return null;
+  if (!entry.assets.length && !entry.clips?.length) return null;
   return (
-    <div className={'journal-photos photos-' + entry.assets.length}>
-      {entry.assets.slice(0, 3).map((asset, index) => (
-        <button
-          className="journal-photo-button"
-          aria-label={'Xem ảnh ' + asset.name}
-          key={asset.id}
-          onClick={() => onOpen(index)}
-        >
-          <img
-            src={thumbnailUrl(asset.url)}
-            alt={asset.name}
-            loading="lazy"
-            decoding="async"
-            width={asset.width}
-            height={asset.height}
-          />
-          {index === 2 && entry.assets.length > 3 && (
-            <span className="photo-overflow">+{entry.assets.length - 3} ảnh</span>
-          )}
-        </button>
-      ))}
+    <div className={'journal-media mosaic-' + Math.min(3, entry.assets.length)}>
+      <div className={'journal-photos photos-' + entry.assets.length}>
+        {entry.assets.slice(0, 3).map((asset, index) => (
+          <button
+            className="journal-photo-button"
+            aria-label={'Xem ảnh ' + asset.name}
+            key={asset.id}
+            onClick={() => onOpen(index)}
+          >
+            <img
+              src={thumbnailUrl(asset.url)}
+              alt={asset.name}
+              loading="lazy"
+              decoding="async"
+              width={asset.width}
+              height={asset.height}
+            />
+            {index === 2 && entry.assets.length > 3 && (
+              <span className="photo-overflow">+{entry.assets.length - 3} ảnh</span>
+            )}
+          </button>
+        ))}
+      </div>
+      {!!entry.clips?.length && (
+        <div className="journal-clips">
+          {entry.clips.map((clip, i) => (
+            <JournalClip key={clip.id} clip={clip} onOpen={() => onOpen(entry.assets.length + i)} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
 export function JournalDialog({
   enhancedReady,
+  clipsReady = false,
   sharedPlansReady,
   separateSpaces,
   ownerId,
@@ -155,6 +175,7 @@ export function JournalDialog({
   onUpdated,
 }: {
   enhancedReady: boolean;
+  clipsReady?: boolean;
   sharedPlansReady: boolean;
   separateSpaces: boolean;
   ownerId: string;
@@ -201,6 +222,7 @@ export function JournalDialog({
             ...draft,
           },
     ),
+    [clipFiles, setClipFiles] = useState<File[]>([]),
     [files, setFiles] = useState<File[]>([]),
     [busy, setBusy] = useState(false),
     [uploadMessage, setUploadMessage] = useState(''),
@@ -218,6 +240,7 @@ export function JournalDialog({
     if (saving.current) return;
     const changed =
       files.length > 0 ||
+      clipFiles.length > 0 ||
       (entry
         ? Object.entries(content).some(
             ([key, value]) =>
@@ -295,6 +318,18 @@ export function JournalDialog({
         throw new Error(
           `Đã lưu ${completed}/${files.length} ảnh. ${batch.results.find((r) => r.error)!.error!.message}`,
         );
+      for (const file of clipFiles) {
+        setUploadMessage('Đang tối ưu và lưu clip · có thể mất một chút thời gian…');
+        current = await uploadImage<JournalEntry>('/journal/' + id + '/clips', file, (p) =>
+          setUploadMessage(
+            p.phase === 'save'
+              ? 'Đang tối ưu clip…'
+              : 'Đang tải clip · ' + Math.round((p.loaded / Math.max(1, p.total)) * 100) + '%',
+          ),
+        );
+        setClipFiles((old) => old.filter((f) => f !== file));
+        setEntry(current);
+      }
       onSaved(current);
     } catch (e) {
       if (current && current !== entry) onUpdated(current);
@@ -400,6 +435,71 @@ export function JournalDialog({
               />
               <small>{(entry?.assets.length || 0) + files.length}/6 ảnh · tối đa 20 MB/ảnh</small>
             </label>
+            {clipsReady && (
+              <label className="journal-upload milestone-clip-upload">
+                <Film size={19} />
+                <span>
+                  <strong>Thêm một đoạn phim nhỏ</strong>
+                  <small>1–10 giây · tối đa 2 clip, 20 MB/clip</small>
+                </span>
+                <input
+                  type="file"
+                  accept="video/mp4,video/quicktime,video/webm"
+                  multiple
+                  aria-label="Clip dấu mốc"
+                  onChange={(e) => {
+                    const selected = Array.from(e.target.files || []);
+                    e.target.value = '';
+                    if (selected.length + clipFiles.length + (entry?.clips?.length || 0) > 2) {
+                      setError('Mỗi dấu mốc tối đa 2 clip.');
+                      return;
+                    }
+                    if (selected.some((f) => f.size > 20 * 1048576)) {
+                      setError('Mỗi clip tối đa 20 MB.');
+                      return;
+                    }
+                    setClipFiles((old) => [...old, ...selected]);
+                    setError('');
+                  }}
+                />
+              </label>
+            )}
+            {!!clipFiles.length && (
+              <div className="selected-clips">
+                {clipFiles.map((f, i) => (
+                  <div key={i}>
+                    <Film size={16} />
+                    <span>{f.name}</span>
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label={'Bỏ clip đã chọn ' + (i + 1)}
+                      disabled={busy}
+                      onClick={() => setClipFiles((old) => old.filter((_, n) => n !== i))}
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            {!!entry?.clips?.length && (
+              <div className="journal-edit-clips">
+                {entry.clips.map((c) => (
+                  <div key={c.id}>
+                    <img src={c.posterUrl} alt="Ảnh bìa clip" />
+                    <span>{Math.ceil(c.duration)} giây</span>
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => setConfirmation('clip:' + c.id)}
+                    >
+                      Xóa clip
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
             <SelectedPhotos
               files={files}
               disabled={busy}
@@ -557,13 +657,26 @@ export function JournalDialog({
       </form>
       {confirmation && (
         <ConfirmDialog
-          title={confirmation === 'close' ? 'Rời dấu mốc đang viết?' : 'Xóa ảnh khỏi dấu mốc?'}
+          title={
+            confirmation === 'close'
+              ? 'Rời dấu mốc đang viết?'
+              : confirmation.startsWith('clip:')
+                ? 'Xóa clip khỏi dấu mốc?'
+                : 'Xóa ảnh khỏi dấu mốc?'
+          }
           description={
             confirmation === 'close'
               ? 'Nội dung chưa lưu và ảnh chưa tải sẽ không được giữ. Dấu mốc đã lưu trên máy chủ vẫn còn.'
-              : 'Ảnh sẽ được gỡ khỏi dấu mốc. Nội dung bạn đang viết vẫn được giữ trong form.'
+              : (confirmation.startsWith('clip:') ? 'Clip' : 'Ảnh') +
+                ' sẽ được gỡ khỏi dấu mốc. Nội dung bạn đang viết vẫn được giữ trong form.'
           }
-          confirmLabel={confirmation === 'close' ? 'Rời và bỏ phần chưa lưu' : 'Xóa ảnh'}
+          confirmLabel={
+            confirmation === 'close'
+              ? 'Rời và bỏ phần chưa lưu'
+              : confirmation.startsWith('clip:')
+                ? 'Xóa clip'
+                : 'Xóa ảnh'
+          }
           busy={busy}
           onClose={() => setConfirmation(null)}
           onConfirm={() => {
@@ -574,10 +687,17 @@ export function JournalDialog({
             if (!entry || saving.current) return;
             saving.current = true;
             setBusy(true);
-            void api<JournalEntry>('/journal/' + entry.id + '/assets/' + confirmation, {
-              method: 'DELETE',
-              body: JSON.stringify({ expectedRevision: entry.revision }),
-            })
+            void api<JournalEntry>(
+              '/journal/' +
+                entry.id +
+                (confirmation.startsWith('clip:')
+                  ? '/clips/' + confirmation.slice(5)
+                  : '/assets/' + confirmation),
+              {
+                method: 'DELETE',
+                body: JSON.stringify({ expectedRevision: entry.revision }),
+              },
+            )
               .then((value) => {
                 setEntry(value);
                 onUpdated(value);

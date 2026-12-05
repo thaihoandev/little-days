@@ -131,7 +131,11 @@ export default function MemoryMap({
       }
     for (const group of grouped.values()) {
       const entry = group[0],
-        photo = group.flatMap((e) => e.assets).find((a) => a.url.startsWith('/api/'));
+        photo = group
+          .flatMap((e) =>
+            e.assets.length ? e.assets : (e.clips || []).map((c) => ({ ...c, url: c.posterUrl })),
+          )
+          .find((a) => a.url.startsWith('/api/'));
       const icon = document.createElement('div');
       icon.className = 'memory-pin-face' + (photo ? ' has-photo' : '');
       if (photo) {

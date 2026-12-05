@@ -83,6 +83,8 @@ import { normalizePhoto } from './images.js';
 import { UploadReceipts, type UploadCommit } from './upload-receipts.js';
 import { LibraryService } from './library.js';
 import { ImagePreviews } from './image-previews.js';
+import { MediaBytes } from './media-bytes.js';
+import { clipKeys } from '../../../packages/domain/journal-clips.js';
 import { ReminderService } from './reminders.js';
 import { holidaysForYear } from './holidays.js';
 import { timingSafeEqual } from 'node:crypto';
@@ -123,6 +125,7 @@ if (reminderCronToken && !/^[A-Za-z0-9_-]{32,256}$/.test(reminderCronToken))
 const uploadReceipts = new UploadReceipts(repository, deletion);
 const library = new LibraryService(repository, journal);
 const imagePreviews = new ImagePreviews(store);
+const clipBytes = new MediaBytes(store, 12 * 1048576, 30000, 6 * 1048576);
 const profiles = new ProfileService(repository, store, resources, deletion, journal.sharing);
 const journalSocial = new JournalSocial(repository, journal);
 const coupleRituals = new CoupleRituals(repository, journal, deletion, resources, store);
@@ -195,6 +198,39 @@ async function streamObject(res: Response, key: string, type: string, filename?:
   if (object.size !== undefined) res.setHeader('Content-Length', String(object.size));
   if (filename) res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   await pipeline(object.stream, res);
+}
+async function serveClip(
+  req: UserRequest,
+  res: Response,
+  keys: readonly [string, string],
+  poster: boolean,
+) {
+  const key = keys[poster ? 1 : 0];
+  if (privateImageFresh(req, res, 'journal-clip-v1:' + key)) return;
+  if (poster) return streamObject(res, key, 'image/webp');
+  const bytes = await clipBytes.get(key);
+  res.type('video/mp4').set('Accept-Ranges', 'bytes');
+  let range: ReturnType<typeof byteRange>;
+  try {
+    range = byteRange(
+      req.headers['if-range'] && req.headers['if-range'] !== res.getHeader('ETag')
+        ? undefined
+        : req.headers.range,
+      bytes.length,
+    );
+  } catch {
+    res
+      .status(416)
+      .set('Content-Range', 'bytes */' + bytes.length)
+      .end();
+    return;
+  }
+  if (range)
+    res
+      .status(206)
+      .set('Content-Range', `bytes ${range.start}-${range.end}/${bytes.length}`)
+      .send(bytes.subarray(range.start, range.end + 1));
+  else res.send(bytes);
 }
 async function ownedAlbum(req: UserRequest, id: string): Promise<Album> {
   const album = await repository.owned<Album>('album', id, req.userId);
@@ -596,16 +632,46 @@ class AppController {
     @Param('id') id: string,
     @Param('assetId') assetId: string,
     @Res() res: Response,
+    @Query('thumbnail') thumbnail?: string,
+    @Query('preview') preview?: string,
   ) {
-    await streamObject(res, await journal.archivedAsset(req.userId, id, assetId, true), 'jpeg');
+    const key = await journal.archivedAsset(req.userId, id, assetId, true);
+    if (
+      privateImageFresh(
+        req,
+        res,
+        key + ':' + (thumbnail === '1' ? 'thumb-v1' : preview === '1' ? 'display-v1' : 'original'),
+      )
+    )
+      return;
+    if (thumbnail === '1' || preview === '1') {
+      res.type('webp').send(await imagePreviews.get(key, thumbnail === '1' ? 480 : 1280));
+      return;
+    }
+    await streamObject(res, key, 'jpeg');
   }
   @Get('journal-trash/:id/assets/:assetId') async journalTrashAsset(
     @Req() req: UserRequest,
     @Param('id') id: string,
     @Param('assetId') assetId: string,
     @Res() res: Response,
+    @Query('thumbnail') thumbnail?: string,
+    @Query('preview') preview?: string,
   ) {
-    await streamObject(res, await journal.archivedAsset(req.userId, id, assetId, false), 'jpeg');
+    const key = await journal.archivedAsset(req.userId, id, assetId, false);
+    if (
+      privateImageFresh(
+        req,
+        res,
+        key + ':' + (thumbnail === '1' ? 'thumb-v1' : preview === '1' ? 'display-v1' : 'original'),
+      )
+    )
+      return;
+    if (thumbnail === '1' || preview === '1') {
+      res.type('webp').send(await imagePreviews.get(key, thumbnail === '1' ? 480 : 1280));
+      return;
+    }
+    await streamObject(res, key, 'jpeg');
   }
   @Get('journal/:id/social') async journalSocialState(
     @Req() req: UserRequest,
@@ -673,23 +739,99 @@ class AppController {
     @Param('assetId') assetId: string,
     @Res() res: Response,
     @Query('thumbnail') thumbnail?: string,
+    @Query('preview') preview?: string,
   ) {
-    const entry = await journal.owned(req.userId, id);
-    if (!entry.assets.some((a) => a.id === assetId)) throw new NotFoundException();
+    await journal.mediaAccess(req.userId, id, assetId);
     if (
       privateImageFresh(
         req,
         res,
-        `journal:${id}:${assetId}:${thumbnail === '1' ? 'thumb-v1' : 'original'}`,
+        `journal:${id}:${assetId}:${thumbnail === '1' ? 'thumb-v1' : preview === '1' ? 'display-v1' : 'original'}`,
       )
     )
       return;
-    if (thumbnail === '1')
+    if (thumbnail === '1' || preview === '1')
       return res
         .type('webp')
         .setHeader('Cache-Control', 'private, no-cache')
-        .send(await imagePreviews.get('journal/' + assetId + '.jpg'));
+        .send(
+          await imagePreviews.get('journal/' + assetId + '.jpg', thumbnail === '1' ? 480 : 1280),
+        );
     await streamObject(res, 'journal/' + assetId + '.jpg', 'jpeg');
+  }
+  @Post('journal/:id/clips')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: 20 * 1048576, files: 1 },
+    }),
+  )
+  async journalClipUpload(
+    @Req() req: UserRequest,
+    @Param('id') id: string,
+    @UploadedFile() file: Express.Multer.File | undefined,
+  ) {
+    await security.rateLimit('clip-upload:' + req.userId, 6, 60000);
+    return journal.uploadClip(req.userId, id, file, req.headers['x-upload-id']);
+  }
+  @Get('journal/:id/clip-uploads/:uploadId')
+  async journalClipReceipt(
+    @Req() req: UserRequest,
+    @Param('id') id: string,
+    @Param('uploadId') uploadId: string,
+    @Query('sha256') hash: string,
+  ) {
+    return journal.clipStatus(req.userId, id, uploadId, hash);
+  }
+  @Delete('journal/:id/clips/:clipId')
+  async journalClipDelete(
+    @Req() req: UserRequest,
+    @Param('id') id: string,
+    @Param('clipId') clipId: string,
+    @Body() body: unknown,
+  ) {
+    return journal.removeClip(req.userId, id, clipId, body);
+  }
+  @Get('journal/:id/clips/:clipId')
+  async journalClipFile(
+    @Req() req: UserRequest,
+    @Param('id') id: string,
+    @Param('clipId') clipId: string,
+    @Query('poster') poster: string | undefined,
+    @Res() res: Response,
+  ) {
+    await journal.mediaAccess(req.userId, id, clipId, true);
+    return serveClip(req, res, clipKeys(clipId), poster === '1');
+  }
+  @Get('journal-history/:id/clips/:clipId')
+  async journalHistoryClip(
+    @Req() req: UserRequest,
+    @Param('id') id: string,
+    @Param('clipId') clipId: string,
+    @Query('poster') poster: string | undefined,
+    @Res() res: Response,
+  ) {
+    return serveClip(
+      req,
+      res,
+      await journal.archivedClip(req.userId, id, clipId, true),
+      poster === '1',
+    );
+  }
+  @Get('journal-trash/:id/clips/:clipId')
+  async journalTrashClip(
+    @Req() req: UserRequest,
+    @Param('id') id: string,
+    @Param('clipId') clipId: string,
+    @Query('poster') poster: string | undefined,
+    @Res() res: Response,
+  ) {
+    return serveClip(
+      req,
+      res,
+      await journal.archivedClip(req.userId, id, clipId, false),
+      poster === '1',
+    );
   }
   @Delete('journal/:id/assets/:assetId') async journalRemoveAsset(
     @Req() req: UserRequest,
@@ -752,6 +894,8 @@ class AppController {
       questionCatalogVersion: 1,
       fontCatalogVersion: 1,
       libraryVersion: 1,
+      imagePreviewVersion: 1,
+      journalClipsVersion: 1,
       remindersVersion: 1,
       coupleRitualsVersion: 1,
       coupleRhythmVersion: 1,
@@ -1313,21 +1457,22 @@ class AppController {
     @Param('assetId') assetId: string,
     @Res() res: Response,
     @Query('thumbnail') thumbnail?: string,
+    @Query('preview') preview?: string,
   ) {
     if (!(await library.ownsAlbumAsset(req.userId, id, assetId))) throw new NotFoundException();
     if (
       privateImageFresh(
         req,
         res,
-        `album:${id}:${assetId}:${thumbnail === '1' ? 'thumb-v1' : 'original'}`,
+        `album:${id}:${assetId}:${thumbnail === '1' ? 'thumb-v1' : preview === '1' ? 'display-v1' : 'original'}`,
       )
     )
       return;
-    if (thumbnail === '1')
+    if (thumbnail === '1' || preview === '1')
       return res
         .type('webp')
         .setHeader('Cache-Control', 'private, no-cache')
-        .send(await imagePreviews.get(`uploads/${assetId}.webp`));
+        .send(await imagePreviews.get(`uploads/${assetId}.webp`, thumbnail === '1' ? 480 : 1280));
     await streamObject(res, `uploads/${assetId}.webp`, 'webp');
   }
   @Get('demo/:file') async demo(@Param('file') file: string, @Res() res: Response) {

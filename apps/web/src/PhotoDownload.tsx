@@ -1,6 +1,14 @@
 import { useState } from 'react';
 import { Download, LoaderCircle } from 'lucide-react';
-export function PhotoDownload({ url, id }: { url: string; id: string }) {
+export function PhotoDownload({
+  url,
+  id,
+  video = false,
+}: {
+  url: string;
+  id: string;
+  video?: boolean;
+}) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   return (
@@ -8,8 +16,8 @@ export function PhotoDownload({ url, id }: { url: string; id: string }) {
       <button
         type="button"
         className="icon-button"
-        aria-label="Tải ảnh xuống"
-        title={error || 'Tải ảnh xuống'}
+        aria-label={video ? 'Tải clip xuống' : 'Tải ảnh xuống'}
+        title={error || (video ? 'Tải clip xuống' : 'Tải ảnh xuống')}
         disabled={busy}
         onClick={async () => {
           setBusy(true);
@@ -23,10 +31,12 @@ export function PhotoDownload({ url, id }: { url: string; id: string }) {
             if (!response.ok) throw new Error('Chưa tải được ảnh. Hãy thử lại khi có kết nối.');
             const blob = await response.blob(),
               extension = (
-                { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' } as Record<
-                  string,
-                  string
-                >
+                {
+                  'image/jpeg': 'jpg',
+                  'image/png': 'png',
+                  'image/webp': 'webp',
+                  'video/mp4': 'mp4',
+                } as Record<string, string>
               )[blob.type];
             if (!extension || !blob.size) throw new Error('Máy chủ chưa trả về ảnh hợp lệ.');
             const target = URL.createObjectURL(blob),

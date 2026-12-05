@@ -4,6 +4,8 @@ Tài liệu hướng dẫn được tập trung tại đây. Xem [README dự á
 
 ## Sử dụng
 
+- [Clip dấu mốc, popup ảnh và card ghép ảnh](SHORT_CLIPS_AND_PHOTO_EXPERIENCE.md)
+
 - [Giảm request trùng, kiểm tra quyền nhẹ và bản đồ toàn cầu](READS_AND_WORLD_MAP.md)
 - [Chuyển PostgreSQL Neon sang Aiven Free và cấu hình CA/pool](FREE_HOSTING.md#aiven-postgresql)
 - [Lưu dấu mốc: form ảnh, địa điểm mở thêm và giảm tải lại khi lưu](MOMENT_CAPTURE.md)

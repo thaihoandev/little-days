@@ -83,7 +83,11 @@ export function ArchiveImportCard({ actor }: { actor: string }) {
           form.append(
             'files',
             new Blob([file.data], {
-              type: file.path.endsWith('.mp3') ? 'audio/mpeg' : 'image/webp',
+              type: file.path.endsWith('.mp3')
+                ? 'audio/mpeg'
+                : file.path.endsWith('.mp4')
+                  ? 'video/mp4'
+                  : 'image/webp',
             }),
             file.path,
           );

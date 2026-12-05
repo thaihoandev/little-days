@@ -78,7 +78,7 @@ export function inspectArchive(bytes: Uint8Array) {
     if (
       !name.endsWith('/') &&
       !['little-days.json', 'checksums.json', 'memories.md', 'README.txt'].includes(name) &&
-      !/^media\/(albums|journal|audio)\/[a-f0-9-]+\/[a-f0-9-]+\.(webp|mp3)$/i.test(name)
+      !/^media\/(albums|journal|audio|clips)\/[a-f0-9-]+\/[a-f0-9-]+\.(webp|mp3|mp4)$/i.test(name)
     )
       throw Error('ZIP chứa tệp không thuộc gói Little Days.');
     cursor += 46 + nameLength + extra + comment;
@@ -114,6 +114,17 @@ export async function readPersonalArchive(buffer: ArrayBuffer): Promise<ImportRe
   const row = z
     .object({
       id: z.uuid(),
+      clips: z
+        .array(
+          z.object({
+            id: z.uuid(),
+            name: z.string().min(1).max(150),
+            url: z.string(),
+            posterUrl: z.string(),
+          }),
+        )
+        .max(2)
+        .default([]),
       assets: z
         .array(z.object({ id: z.uuid(), name: z.string().min(1).max(150), url: z.string() }))
         .max(100),
@@ -121,7 +132,7 @@ export async function readPersonalArchive(buffer: ArrayBuffer): Promise<ImportRe
     .passthrough();
   const manifest = z
     .object({
-      version: z.literal(1),
+      version: z.union([z.literal(1), z.literal(2)]),
       actor: z.uuid(),
       albums: z.array(row).max(ARCHIVE_MAX_RECORDS),
       journal: z.array(row).max(ARCHIVE_MAX_RECORDS),
@@ -179,8 +190,20 @@ export async function readPersonalArchive(buffer: ArrayBuffer): Promise<ImportRe
           kind === 'album' ? albumContentSchema.parse(source) : journalContentSchema.parse(source),
         assets,
         audio,
+        clips: source.clips.map((c) => ({
+          id: c.id,
+          name: c.name,
+          path: c.url,
+          sha256: sums[c.url],
+          posterPath: c.posterUrl,
+          posterSha256: sums[c.posterUrl],
+        })),
       });
-      const contentFiles = [...assets, ...audio].map((m) => {
+      const contentFiles = [
+        ...assets,
+        ...audio,
+        ...input.clips.flatMap((c) => [{ path: c.path }, { path: c.posterPath }]),
+      ].map((m) => {
         if (!declared.has(m.path) || used.has(m.path))
           throw Error('Media không khớp cấu trúc bản ghi.');
         used.add(m.path);

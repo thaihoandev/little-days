@@ -1,0 +1,413 @@
+/* A small contact sheet: shared by Today, Calendar and Timeline. */
+.journal-entry-body > .journal-media {
+  margin: 12px 0 14px;
+  clear: both;
+  min-width: 0;
+}
+.journal-home .journal-day-stories .journal-media .journal-photos,
+.journal-media .journal-photos {
+  float: none;
+  width: 100%;
+  height: auto;
+  max-width: none;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  border-radius: 12px;
+  background: #f1f2f4;
+  overflow: hidden;
+}
+.journal-home .journal-day-stories .journal-media .journal-photos:empty,
+.journal-media .journal-photos:empty {
+  display: none;
+}
+.journal-media .journal-photos > .journal-photo-button {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  aspect-ratio: 1.15;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: hidden;
+  background: #e4dfd6;
+}
+.journal-home .journal-day-stories .journal-media.mosaic-1 .journal-photos,
+.journal-media.mosaic-1 .journal-photos {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto;
+}
+.journal-home.daily-cards .journal-day-stories .journal-media .photos-1 > button,
+.journal-media .photos-1 > button {
+  grid-column: 1 / -1;
+  aspect-ratio: 4 / 3;
+  max-height: 240px;
+  height: auto;
+}
+.journal-media.mosaic-3 .journal-photos {
+  grid-template-rows: repeat(2, 76px);
+}
+.journal-media.mosaic-3 .journal-photos > button {
+  height: 100%;
+  aspect-ratio: auto;
+  grid-column: auto;
+}
+.journal-media.mosaic-3 .journal-photos > button:first-child {
+  grid-row: 1 / 3;
+}
+.journal-home .journal-day-stories .journal-media .journal-photos img,
+.journal-media .journal-photos img {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  padding: 0;
+  border-radius: 0;
+  box-shadow: none;
+  aspect-ratio: auto;
+  object-position: 50% 50%;
+  max-height: none;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.3s;
+}
+@media (hover: hover) {
+  .journal-media .journal-photo-button:hover img {
+    transform: scale(1.035);
+  }
+}
+.journal-media .photo-overflow {
+  position: absolute;
+  inset: auto 6px 6px auto;
+  padding: 5px 8px;
+  background: #201c18c9;
+  color: white;
+  border-radius: 8px;
+  font-size: 11px;
+}
+.journal-clips {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 5px;
+  margin-top: 5px;
+}
+.journal-clip {
+  position: relative;
+  isolation: isolate;
+  aspect-ratio: 1.6;
+  max-height: 260px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #242325;
+}
+.journal-clip video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.clip-duration {
+  position: absolute;
+  left: 9px;
+  top: 9px;
+  color: white;
+  background: #18181bb3;
+  padding: 3px 7px;
+  border-radius: 7px;
+  font-size: 11px;
+}
+.journal-clip button {
+  display: grid;
+  place-items: center;
+  color: white;
+  border: 1px solid #ffffff4d;
+  background: #18181bb3;
+  border-radius: 50%;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  cursor: pointer;
+}
+.journal-clip .clip-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 48px;
+  height: 48px;
+}
+.clip-controls {
+  position: absolute;
+  display: flex;
+  gap: 5px;
+  bottom: 8px;
+  right: 8px;
+}
+.selected-clips > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  background: #f5f1ea;
+  border-radius: 10px;
+  margin: 4px 0;
+}
+.selected-clips span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.journal-edit-clips {
+  display: flex;
+  gap: 10px;
+}
+.journal-edit-clips > div {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+.journal-edit-clips img {
+  width: 90px;
+  height: 65px;
+  object-fit: cover;
+  border-radius: 9px;
+}
+.journal-upload.milestone-clip-upload {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border: 1px dashed #c9b8ac;
+  border-radius: 12px;
+}
+.milestone-clip-upload strong,
+.milestone-clip-upload small {
+  display: block;
+}
+.milestone-clip-upload input {
+  max-width: 180px;
+}
+
+dialog.photo-lightbox {
+  width: min(1100px, calc(100vw - 24px));
+  height: min(840px, calc(100dvh - 24px));
+  max-height: calc(100dvh - 24px);
+  max-width: calc(100vw - 24px);
+  padding: 0;
+  border: 1px solid #ffffff26;
+  border-radius: 22px;
+  background: #191a1e;
+  color: #f8f6f2;
+  overflow: hidden;
+  box-shadow: 0 25px 90px #0008;
+}
+dialog.photo-lightbox[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 0;
+}
+.photo-lightbox::backdrop {
+  background: #0b0d12da;
+  backdrop-filter: blur(8px);
+}
+dialog.photo-lightbox > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border: 0;
+  margin: 0;
+  color: #eee;
+}
+.photo-lightbox .lightbox-toolbar {
+  display: flex;
+  gap: 8px;
+}
+dialog.photo-lightbox .icon-button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: #fff;
+  background: #34353a;
+  border: 1px solid #ffffff26;
+  border-radius: 50%;
+  box-shadow: none;
+}
+.photo-lightbox .icon-button:disabled {
+  opacity: 0.3;
+}
+.photo-lightbox button:focus-visible {
+  outline: 3px solid #f3c995;
+  outline-offset: 2px;
+}
+.photo-lightbox .lightbox-stage {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  margin: 0 10px;
+  overflow: hidden;
+  background: #121317;
+  border-radius: 12px;
+}
+.photo-lightbox .lightbox-image {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  visibility: hidden;
+  pointer-events: none;
+}
+.photo-lightbox .lightbox-image.is-current {
+  visibility: visible;
+}
+.photo-lightbox .lightbox-image > img,
+.photo-lightbox .lightbox-video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+.photo-lightbox .lightbox-image > .lightbox-placeholder {
+  position: absolute;
+  inset: 0;
+  filter: blur(7px);
+  opacity: 0.45;
+}
+.photo-lightbox .lightbox-image > img:not(.lightbox-placeholder) {
+  position: relative;
+}
+.photo-lightbox .lightbox-loading {
+  position: absolute;
+  inset: auto 12px 16px;
+  margin: 0;
+  padding: 8px 12px;
+  text-align: center;
+  border-radius: 9px;
+  background: #202126ce;
+  color: white;
+  font-size: 12px;
+}
+dialog.photo-lightbox .lightbox-side {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+  background: #24262dd9;
+}
+.photo-lightbox .lightbox-side.previous {
+  left: 10px;
+}
+.photo-lightbox .lightbox-side.next {
+  right: 10px;
+}
+dialog.photo-lightbox > .lightbox-filmstrip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 14px;
+  min-height: 80px;
+  border: 0;
+  margin: 0;
+  color: #c9c6c1;
+}
+.lightbox-filmstrip > button {
+  position: relative;
+  flex: 0 1 54px;
+  min-width: 20px;
+  height: 52px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background: #333;
+  overflow: hidden;
+  opacity: 0.55;
+  cursor: pointer;
+}
+.lightbox-filmstrip > button[aria-current] {
+  opacity: 1;
+  border-color: #f1d7b5;
+}
+.lightbox-filmstrip img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.lightbox-filmstrip button > span {
+  position: absolute;
+  inset: auto 3px 3px auto;
+  color: white;
+  text-shadow: 0 1px 3px black;
+}
+.lightbox-filmstrip .lightbox-caption {
+  font-size: 11px;
+  padding-left: 8px;
+  white-space: nowrap;
+}
+@media (max-width: 600px) {
+  dialog.photo-lightbox {
+    width: 100vw;
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    border: 0;
+    border-radius: 0;
+  }
+  dialog.photo-lightbox > header {
+    padding: 8px 12px;
+    padding-top: max(8px, env(safe-area-inset-top));
+  }
+  dialog.photo-lightbox > .lightbox-filmstrip {
+    padding: 10px 8px max(12px, env(safe-area-inset-bottom));
+    gap: 4px;
+    min-height: 70px;
+  }
+  .lightbox-filmstrip .lightbox-caption {
+    display: none;
+  }
+  .photo-lightbox .lightbox-stage {
+    margin: 0;
+    border-radius: 0;
+  }
+  .milestone-clip-upload {
+    flex-wrap: wrap;
+  }
+  .journal-media.mosaic-3 .journal-photos {
+    grid-template-rows: repeat(2, 76px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .journal-media .journal-photos img {
+    transition: none;
+  }
+}
+
+.photo-lightbox > header .lightbox-toolbar .icon-button {
+  color: white;
+  background: #34353a;
+  border: 1px solid #ffffff26;
+  border-radius: 50%;
+  width: 44px;
+  height: 44px;
+}
+.photo-lightbox > header .lightbox-toolbar .photo-download .icon-button {
+  background: #f1d7b5;
+  color: #28211b;
+}

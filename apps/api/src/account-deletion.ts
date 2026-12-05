@@ -1,3 +1,4 @@
+import { journalClipKeys } from '../../../packages/domain/journal-clips.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readdir, readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
@@ -259,6 +260,10 @@ export class AccountDeletion {
       owner,
     ))
       for (const asset of version.snapshot.assets) keys.add('journal/' + asset.id + '.jpg');
+    for (const kind of ['journal', 'journal-version'])
+      for (const value of await this.db.list<any>(kind, owner))
+        for (const key of journalClipKeys(kind === 'journal' ? value : value.snapshot))
+          keys.add(key);
     const profile = await this.db.get<{ avatar?: { id: string } }>('profile', owner);
     if (profile?.avatar) keys.add('uploads/' + profile.avatar.id + '.webp');
     for (const row of await this.db.query('SELECT payload FROM album_versions WHERE owner=?', [

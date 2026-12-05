@@ -1,5 +1,9 @@
 # Upload phục hồi và thư viện lớn
 
+## Ảnh và clip — 05/12/2026
+
+Bản xem 1280 px, chuẩn bị ảnh liền kề trong popup, cache nguồn/preview hữu hạn và truy vấn quyền media dấu mốc gọn hơn. Clip chỉ tải khi nhìn thấy, có poster và giới hạn xử lý. Xem [cách dùng, giới hạn và phép đo fixture](SHORT_CLIPS_AND_PHOTO_EXPERIENCE.md). Không coi thời gian cục bộ là thời gian tải production.
+
 ## Request Hôm nay — 02/12/2026
 
 Đã loại mount kép khi redirect `/` → `/today`, gộp GET đang chạy và đọc trạng thái chia sẻ theo lô. Fixture trước/sau: `/journal` 2 → 1, `/timeline-sharing` 2 → 0; SQL cho state của chủ/thành viên không gian chung 23/29 → 6/7. Fingerprint nền vẫn nhỏ và kiểm tra quyền mỗi lần tái sử dụng cache. Xem [phạm vi đo, fallback và bản đồ](READS_AND_WORLD_MAP.md); đây không phải kết quả đo độ trễ production.

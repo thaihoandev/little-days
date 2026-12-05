@@ -158,7 +158,27 @@ try {
                   float: style.cssFloat,
                   borderRadius: style.borderRadius,
                   ...(selector === '.journal-photos'
-                    ? { width: style.width, height: style.height }
+                    ? (() => {
+                        const img = node.querySelector('img')!,
+                          button = node.querySelector('button')!;
+                        const image = getComputedStyle(img),
+                          tile = getComputedStyle(button),
+                          bounds = node.getBoundingClientRect(),
+                          body = card.querySelector('.journal-entry-body')!.getBoundingClientRect();
+                        if (
+                          bounds.width <= 0 ||
+                          bounds.height <= 0 ||
+                          bounds.width > body.width + 1
+                        )
+                          throw Error('Responsive gallery must remain visible inside its card');
+                        return {
+                          tileAspect: tile.aspectRatio,
+                          fit: image.objectFit,
+                          position: image.objectPosition,
+                          imageBorder: image.borderWidth,
+                          imagePadding: image.padding,
+                        };
+                      })()
                     : {}),
                 };
               },

@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   NotFoundException,
+  HttpException,
 } from '@nestjs/common';
 import { randomUUID, createHash } from 'node:crypto';
 import type { Asset } from '../../../packages/domain/index.js';
@@ -25,6 +26,13 @@ import { logEvent } from './observability.js';
 import { TimelineSharing } from './timeline-sharing.js';
 import { profileView } from './profile-view.js';
 import { UploadReceipts, type UploadCommit } from './upload-receipts.js';
+import { normalizeClip, ClipBusyError } from './short-clips.js';
+import {
+  clipKeys,
+  clipUrls,
+  journalClipKeys,
+  type JournalClip,
+} from '../../../packages/domain/journal-clips.js';
 import {
   privateSpaceId,
   privateEntry,
@@ -252,6 +260,33 @@ export class JournalService {
     if (!entry || entry.deletedAt) throw new NotFoundException('Không tìm thấy dấu mốc.');
     return entry;
   }
+  async mediaAccess(actor: string, id: string, mediaId: string, clip = false) {
+    const text = (payload: string, key: string) =>
+      this.db.driver === 'postgresql'
+        ? `${payload}::jsonb->>'${key}'`
+        : `json_extract(${payload},'$.${key}')`;
+    const array = (key: string) =>
+      this.db.driver === 'postgresql'
+        ? `r.payload::jsonb->'${key}'`
+        : `json_extract(r.payload,'$.${key}')`;
+    const rows = await this.db.query(
+      `SELECT r.owner,${array('assets')} AS assets,${array('clips')} AS clips FROM records r WHERE r.kind='journal' AND r.id=? AND ${text('r.payload', 'deletedAt')} IS NULL
+      AND NOT EXISTS(SELECT 1 FROM account_deletions d WHERE d.owner=r.owner OR d.owner=?)
+      AND (r.owner=? OR (${sharedJournalSql(this.db.driver)} AND EXISTS(
+        SELECT 1 FROM records g JOIN records a ON a.kind='account' AND a.owner=? JOIN records o ON o.kind='account' AND o.owner=r.owner
+        WHERE g.kind='timeline-grant' AND g.owner=r.owner AND ${text('g.payload', 'memberId')}=? AND ${text('g.payload', 'state')}='active'
+        AND ${text('a.payload', 'deletingAt')} IS NULL AND ${text('o.payload', 'deletingAt')} IS NULL)))`,
+      [id, actor, actor, actor, actor],
+    );
+    const row = rows[0];
+    if (!row) throw new NotFoundException('Không tìm thấy media.');
+    const value = clip ? row.clips : row.assets;
+    const media = (typeof value === 'string' ? JSON.parse(value) : value || []).find(
+      (a: { id: string }) => a.id === mediaId,
+    );
+    if (!media) throw new NotFoundException('Không tìm thấy media.');
+    return { owner: String(row.owner), media };
+  }
   async read(actor: string, id: string) {
     const owner = await this.ownerOf(actor, id);
     return this.present(actor, owner, await this.owned(actor, id));
@@ -259,7 +294,7 @@ export class JournalService {
   async create(
     actor: string,
     body: unknown,
-    initial?: { id: string; assets: Asset[]; restoredPlan?: true },
+    initial?: { id: string; assets: Asset[]; clips?: JournalClip[]; restoredPlan?: true },
   ) {
     const content = journalContentSchema.parse(body);
     const { timelineId } = z.object({ timelineId: z.uuid().optional() }).parse(body);
@@ -283,6 +318,7 @@ export class JournalService {
             id: initial?.id ?? randomUUID(),
             revision: 0,
             assets: initial?.assets ?? [],
+            ...(initial?.clips?.length ? { clips: initial.clips } : {}),
             createdAt: now,
             updatedAt: now,
           };
@@ -401,10 +437,17 @@ export class JournalService {
             [...entry.assets, ...versions.flatMap((v) => v.snapshot.assets)].map((a) => [a.id, a]),
           ).values(),
         ];
-        await this.deletion.track(
-          operation,
-          entry.assets.map((a) => 'journal/' + a.id + '.jpg'),
-        );
+        entry.clips = [
+          ...new Map(
+            [...(entry.clips || []), ...versions.flatMap((v) => v.snapshot.clips || [])].map(
+              (c) => [c.id, c],
+            ),
+          ).values(),
+        ];
+        await this.deletion.track(operation, [
+          ...entry.assets.map((a) => 'journal/' + a.id + '.jpg'),
+          ...journalClipKeys(entry),
+        ]);
         const removed = await this.db.query(
           "DELETE FROM records WHERE kind='journal' AND id=? AND owner=? AND revision=? RETURNING id",
           [id, owner, expectedRevision],
@@ -420,7 +463,9 @@ export class JournalService {
         return entry;
       });
       const results = await Promise.allSettled(
-        entry.assets.map((a) => this.resources.remove('journal/' + a.id + '.jpg')),
+        [...entry.assets.map((a) => 'journal/' + a.id + '.jpg'), ...journalClipKeys(entry)].map(
+          (key) => this.resources.remove(key),
+        ),
       );
       return { ok: true, cleanupPending: results.some((r) => r.status === 'rejected') };
     } finally {
@@ -449,6 +494,155 @@ export class JournalService {
       },
       (commit) => this.uploadPhoto(actor, id, file, commit),
     );
+  }
+  async uploadClip(
+    actor: string,
+    id: string,
+    file: Express.Multer.File | undefined,
+    uploadId?: unknown,
+  ) {
+    await this.owned(actor, id);
+    if (!file || file.size > 20 * 1048576)
+      throw new BadRequestException('Chọn clip 1–10 giây, tối đa 20 MB.');
+    return new UploadReceipts(this.db, this.deletion).run(
+      actor,
+      'journal-clip:' + id,
+      uploadId,
+      file.buffer,
+      async (clipId) => {
+        const owner = await this.ownerOf(actor, id),
+          entry = await this.owned(actor, id);
+        return entry.clips?.some((c) => c.id === clipId)
+          ? this.present(actor, owner, entry)
+          : undefined;
+      },
+      async (commit) => {
+        const deadline = Date.now() + 165000;
+        const owner = await this.ownerOf(actor, id);
+        if (((await this.owned(actor, id)).clips?.length || 0) >= 2)
+          throw new BadRequestException('Mỗi dấu mốc tối đa 2 clip.');
+        let normalized: Awaited<ReturnType<typeof normalizeClip>>;
+        try {
+          normalized = await normalizeClip(file.buffer);
+        } catch (error) {
+          if (error instanceof ClipBusyError)
+            throw new HttpException({ message: error.message, code: 'CLIP_BUSY' }, 503);
+          throw new BadRequestException((error as Error).message);
+        }
+        const clipId = randomUUID(),
+          keys = clipKeys(clipId),
+          operation = await this.deletion.begin(owner);
+        try {
+          await this.deletion.track(operation, [...keys]);
+          for (const [i, bytes] of [normalized.bytes, normalized.poster].entries()) {
+            const remaining = deadline - Date.now();
+            if (remaining <= 0)
+              throw new BadRequestException('Tải clip quá lâu. Hãy thử lại clip chưa lưu.');
+            await this.resources.reserve(owner, keys[i], bytes.length);
+            await this.store.put(
+              keys[i],
+              bytes,
+              i === 0 ? 'video/mp4' : 'image/webp',
+              AbortSignal.timeout(Math.min(UPLOAD_TIMEOUT_MS, remaining)),
+            );
+          }
+          const clip = clipUrls(id, {
+            id: clipId,
+            name: file.originalname.slice(0, 150) || 'Khoảnh khắc.mp4',
+            duration: normalized.duration,
+            width: normalized.width,
+            height: normalized.height,
+            bytes: normalized.bytes.length,
+            posterBytes: normalized.poster.length,
+            url: '',
+            posterUrl: '',
+          });
+          for (let attempt = 0; attempt < 5; attempt++) {
+            const current = await this.owned(actor, id);
+            if ((current.clips?.length || 0) >= 2)
+              throw new BadRequestException('Mỗi dấu mốc tối đa 2 clip.');
+            const next = {
+              ...current,
+              clips: [...(current.clips || []), clip],
+              revision: current.revision + 1,
+              updatedAt: new Date().toISOString(),
+            };
+            const saved = await this.withTimeline(actor, owner, () =>
+              commit(clipId, async () => {
+                if ((await this.owned(actor, id)).revision !== current.revision) return null;
+                await this.checkpoint(owner, owner, current, 'previous');
+                if (!(await this.db.compareAndSwap('journal', id, owner, current.revision, next)))
+                  return null;
+                await this.checkpoint(owner, actor, next, 'clip');
+                return this.present(actor, owner, next);
+              }),
+            );
+            if (saved) return saved;
+          }
+          throw new ConflictException('Dấu mốc vừa thay đổi. Thử lại clip chưa lưu.');
+        } catch (error) {
+          try {
+            const current = await this.db.get<JournalEntry>('journal', id);
+            if (
+              !current?.clips?.some((c) => c.id === clipId) &&
+              !(await this.resources.references()).has(keys[0])
+            )
+              for (const key of keys) await this.resources.remove(key);
+          } catch {
+            logEvent('journal_clip_cleanup_deferred');
+          }
+          throw error;
+        } finally {
+          await this.deletion.end(operation);
+        }
+      },
+    );
+  }
+  async clipStatus(actor: string, id: string, uploadId: unknown, hash: unknown) {
+    await this.owned(actor, id);
+    return new UploadReceipts(this.db, this.deletion).status(
+      actor,
+      'journal-clip:' + id,
+      uploadId,
+      hash,
+      async (clipId) => {
+        const entry = await this.owned(actor, id);
+        return entry.clips?.some((c) => c.id === clipId)
+          ? this.present(actor, await this.ownerOf(actor, id), entry)
+          : undefined;
+      },
+    );
+  }
+  async removeClip(actor: string, id: string, clipId: string, body: unknown) {
+    return this.withEntry(actor, id, false, async (current, owner) => {
+      const { expectedRevision } = z
+        .object({ expectedRevision: z.number().int().nonnegative() })
+        .parse(body);
+      if (!current.clips?.some((c) => c.id === clipId)) throw new NotFoundException();
+      if (current.revision !== expectedRevision)
+        throw new ConflictException('Dấu mốc vừa thay đổi. Tải lại trước khi gỡ clip.');
+      const next = {
+        ...current,
+        clips: current.clips.filter((c) => c.id !== clipId),
+        revision: current.revision + 1,
+        updatedAt: new Date().toISOString(),
+      };
+      await this.checkpoint(owner, owner, current, 'previous');
+      if (!(await this.db.compareAndSwap('journal', id, owner, expectedRevision, next)))
+        throw new ConflictException();
+      await this.checkpoint(owner, actor, next, 'remove-clip');
+      return this.present(actor, owner, next);
+    });
+  }
+  async archivedClip(actor: string, id: string, clipId: string, history: boolean) {
+    const version = history ? await this.db.get<JournalVersion>('journal-version', id) : undefined;
+    if (history && !version) throw new NotFoundException();
+    return this.withEntry(actor, version?.entryId || id, true, async (current) => {
+      const entry = version?.snapshot || current;
+      if (!history && !entry.deletedAt) throw new NotFoundException();
+      if (!entry.clips?.some((c) => c.id === clipId)) throw new NotFoundException();
+      return clipKeys(clipId);
+    });
   }
   private async uploadPhoto(
     actor: string,
@@ -605,6 +799,7 @@ export class JournalService {
           actorName: (await this.authorView(actor, v.actorId)).displayName,
           snapshot: {
             ...v.snapshot,
+            clips: v.snapshot.clips?.map((c) => clipUrls(v.id, c, 'journal-history')),
             assets: v.snapshot.assets.map((a) => ({
               ...a,
               url: `/api/journal-history/${v.id}/assets/${a.id}`,
@@ -637,6 +832,7 @@ export class JournalService {
         if (entry.deletedAt && (owner === actor || !(await privateEntry(this.db, owner, entry))))
           rows.push({
             ...(await this.present(actor, owner, entry)),
+            clips: entry.clips?.map((c) => clipUrls(entry.id, c, 'journal-trash')),
             assets: entry.assets.map((a) => ({
               ...a,
               url: `/api/journal-trash/${entry.id}/assets/${a.id}`,
@@ -665,6 +861,7 @@ export class JournalService {
         deletedAt: undefined,
         revision: current.revision + 1,
         updatedAt: new Date().toISOString(),
+        clips: (version?.snapshot || current).clips?.map((c) => clipUrls(id, c)),
         assets: (version?.snapshot || current).assets.map((a) => ({
           ...a,
           url: `/api/journal/${id}/assets/${a.id}`,

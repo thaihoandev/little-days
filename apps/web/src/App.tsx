@@ -249,7 +249,7 @@ export default function App() {
       configureSignatureFeatures(session.signatureFeaturesVersion === 1);
       if (libraryActor.current && libraryActor.current !== session.id) clearReadingMemory();
       configureUploads(session.libraryVersion === 1);
-      configureThumbnails(session.libraryVersion === 1);
+      configureThumbnails(session.libraryVersion === 1, session.imagePreviewVersion === 1);
       const library = await api<Album[]>(
         '/albums' + (session.libraryVersion === 1 ? '?summary=1' : ''),
       );
@@ -573,6 +573,7 @@ export default function App() {
                 enhancedReady={typeof user.profileRevision === 'number'}
                 communityReady={user.journalFeatures === 1}
                 libraryReady={user.libraryVersion === 1}
+                clipsReady={user.journalClipsVersion === 1}
                 weeklyReady={user.weeklyRecapVersion === 1}
                 onViewRecaps={() => navigate('/albums?kind=recap')}
                 onOpenTogether={

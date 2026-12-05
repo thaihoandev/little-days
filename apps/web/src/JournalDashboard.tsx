@@ -1,3 +1,4 @@
+import { journalMedia } from './JournalClip.js';
 import { WeeklyRecap } from './WeeklyRecap.js';
 import { CalendarExport } from './CalendarExport.js';
 import { FirstMemory } from './FirstMemory.js';
@@ -117,6 +118,7 @@ export default function JournalDashboard({
   verified,
   displayName,
   enhancedReady,
+  clipsReady = false,
   communityReady = false,
   libraryReady = false,
   remindersReady = false,
@@ -144,6 +146,7 @@ export default function JournalDashboard({
   verified: boolean;
   displayName?: string;
   enhancedReady: boolean;
+  clipsReady?: boolean;
   communityReady?: boolean;
   libraryReady?: boolean;
   remindersReady?: boolean;
@@ -987,7 +990,13 @@ export default function JournalDashboard({
                   count = events.length;
                 const photos = [
                   ...new Map(
-                    events.flatMap((e) => e.assets.slice(0, 1)).map((a) => [a.id, a]),
+                    events
+                      .flatMap((e) =>
+                        e.assets.length
+                          ? e.assets.slice(0, 1)
+                          : (e.clips || []).slice(0, 1).map((c) => ({ ...c, url: c.posterUrl })),
+                      )
+                      .map((a) => [a.id, a]),
                   ).values(),
                 ];
                 const holidays = holidaysByDay.get(day) || [];
@@ -1428,7 +1437,7 @@ export default function JournalDashboard({
                                 <JournalPhotoTiles
                                   entry={entry}
                                   onOpen={(index) =>
-                                    setPhotoPreview({ photos: entry.assets, index })
+                                    setPhotoPreview({ photos: journalMedia(entry), index })
                                   }
                                 />
                               )}
@@ -1583,7 +1592,7 @@ export default function JournalDashboard({
                                 <JournalPhotoTiles
                                   entry={entry}
                                   onOpen={(index) =>
-                                    setPhotoPreview({ photos: entry.assets, index })
+                                    setPhotoPreview({ photos: journalMedia(entry), index })
                                   }
                                 />
                               )}
@@ -1865,6 +1874,7 @@ export default function JournalDashboard({
       )}
       {editing !== undefined && (!separateSpaces || sharingReady) && (
         <JournalDialog
+          clipsReady={clipsReady}
           enhancedReady={enhancedReady}
           sharedPlansReady={sharedPlansReady}
           separateSpaces={separateSpaces}

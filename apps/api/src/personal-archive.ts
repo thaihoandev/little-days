@@ -1,3 +1,4 @@
+import { clipUrls } from '../../../packages/domain/journal-clips.js';
 import { createHash } from 'node:crypto';
 import { BadRequestException } from '@nestjs/common';
 import {
@@ -76,6 +77,19 @@ export async function personalArchive(db: Repository, actor: string): Promise<Pe
         updatedAt: e.updatedAt,
         visibility: 'private',
         assets: assets(e.assets, 'journal', e.id),
+        ...(e.clips?.length
+          ? {
+              clips: e.clips.map((c) => {
+                const base = 'media/clips/' + e.id + '/' + c.id;
+                const urls = clipUrls(e.id, c);
+                media.push(
+                  { path: base + '.mp4', url: urls.url, bytes: c.bytes },
+                  { path: base + '.webp', url: urls.posterUrl, bytes: c.posterBytes },
+                );
+                return { ...c, url: base + '.mp4', posterUrl: base + '.webp' };
+              }),
+            }
+          : {}),
       });
     }
     const audio = list<AudioAsset>('audio')
@@ -97,7 +111,14 @@ export async function personalArchive(db: Repository, actor: string): Promise<Pe
       throw new BadRequestException(
         'Gói lưu trữ vượt 96 MiB hoặc 1.500 tệp. Hãy tải từng ảnh/sổ để tránh đầy bộ nhớ thiết bị.',
       );
-    const snapshot = { version: 1 as const, actor, albums, journal, audio, media };
+    const snapshot = {
+      version: (journal.some((e) => e.clips?.length) ? 2 : 1) as 1 | 2,
+      actor,
+      albums,
+      journal,
+      audio,
+      media,
+    };
     if (Buffer.byteLength(JSON.stringify(snapshot)) > 8 * 1024 * 1024)
       throw new BadRequestException('Nội dung chữ vượt 8 MiB. Hãy tải từng sổ riêng.');
     return {

@@ -12,6 +12,13 @@ try {
   await writeFile('test-results/cloudinary-probe.mp4', video);
   await store.putFile('exports/job/lease.mp4', 'test-results/cloudinary-probe.mp4', 'video/mp4');
   assert.deepEqual(await store.read('exports/job/lease.mp4'), video);
+  await store.put('clips/short.mp4', Buffer.from('private clip'), 'video/mp4');
+  await store.put('clips/short.webp', Buffer.from('private poster'), 'image/webp');
+  assert.equal((await store.read('clips/short.mp4')).toString(), 'private clip');
+  assert.equal((await store.read('clips/short.webp')).toString(), 'private poster');
+  await store.remove('clips/short.mp4');
+  await store.remove('clips/short.webp');
+  await assert.rejects(store.get('clips/short.mp4'), ObjectNotFoundError);
   await store.put('audio/track.mp3', Buffer.from('audio bytes'), 'audio/mpeg');
   assert.equal((await store.read('audio/track.mp3')).toString(), 'audio bytes');
   await store.remove('audio/track.mp3');

@@ -1,3 +1,4 @@
+import { thumbnailUrl } from './thumbnail.js';
 import { useEffect, useRef, useState } from 'react';
 import { X, Upload } from 'lucide-react';
 import {
@@ -332,7 +333,7 @@ export function PhotoEditorDialog({
                 disabled={busy || removing}
                 onClick={() => replace(a.id)}
               >
-                <img src={a.url} alt="" loading="lazy" />
+                <img src={thumbnailUrl(a.url)} alt="" loading="lazy" />
               </button>
             ))}
           </div>

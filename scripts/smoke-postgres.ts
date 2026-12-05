@@ -44,6 +44,7 @@ try {
       'tests/resource-policy.test.ts',
       'tests/ops-monitor.test.ts',
       'tests/journal.test.ts',
+      'tests/journal-clips.test.ts',
       'tests/timeline-sharing.test.ts',
       'tests/couple-rituals.test.ts',
       'tests/portable-experience.test.ts',

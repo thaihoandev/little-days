@@ -1,6 +1,7 @@
 import sharp from 'sharp';
 import { HttpException } from '@nestjs/common';
 import type { MediaStore } from './storage.js';
+import { MediaBytes } from './media-bytes.js';
 
 /** Bounded, ephemeral derivatives. Call only AFTER checking current asset access. */
 export class ImagePreviews {
@@ -8,8 +9,12 @@ export class ImagePreviews {
   private pending = new Map<string, Promise<Buffer>>();
   private active = 0;
   private waiting: (() => void)[] = [];
-  constructor(private store: MediaStore) {}
-  async get(key: string) {
+  private sources: MediaBytes;
+  constructor(private store: MediaStore) {
+    this.sources = new MediaBytes(store);
+  }
+  async get(source: string, edge: 480 | 1280 = 480) {
+    const key = source + ':' + edge;
     const old = this.cache.get(key);
     if (old && old.until > Date.now()) {
       this.cache.delete(key);
@@ -20,7 +25,7 @@ export class ImagePreviews {
     if (this.pending.has(key)) return this.pending.get(key)!;
     if (this.pending.size >= 64)
       throw new HttpException('Ảnh xem nhanh đang bận. Hãy thử lại.', 503);
-    const task = this.render(key);
+    const task = this.render(source, key, edge);
     this.pending.set(key, task);
     try {
       return await task;
@@ -28,18 +33,18 @@ export class ImagePreviews {
       this.pending.delete(key);
     }
   }
-  private async render(key: string) {
+  private async render(source: string, key: string, edge: 480 | 1280) {
     if (this.active >= 2) await new Promise<void>((resolve) => this.waiting.push(resolve));
     else this.active++;
     try {
-      const bytes = await sharp(await this.store.read(key, 20 * 1048576), {
+      const bytes = await sharp(await this.sources.get(source), {
         limitInputPixels: 40000000,
       })
         .rotate()
-        .resize({ width: 480, height: 480, fit: 'inside', withoutEnlargement: true })
-        .webp({ quality: 70, effort: 2 })
+        .resize({ width: edge, height: edge, fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: edge === 480 ? 70 : 76, effort: 2 })
         .toBuffer();
-      this.cache.set(key, { bytes, until: Date.now() + 60000 });
+      this.cache.set(key, { bytes, until: Date.now() + 300000 });
       let size = [...this.cache.values()].reduce((sum, row) => sum + row.bytes.length, 0);
       while (this.cache.size > 64 || size > 16 * 1048576) {
         const first = this.cache.keys().next().value!;

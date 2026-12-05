@@ -1,3 +1,4 @@
+import { journalClipKeys } from '../../../packages/domain/journal-clips.js';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { lstat, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
@@ -71,6 +72,11 @@ const terminal = new Set(['completed', 'failed', 'canceled']);
 function mediaKeys(dump: Dump) {
   const keys = new Set<string>();
   for (const row of dump.tables.records) {
+    if (row.kind === 'journal' || row.kind === 'journal-version') {
+      const value = JSON.parse(String(row.payload));
+      for (const key of journalClipKeys(row.kind === 'journal' ? value : value.snapshot))
+        keys.add(key);
+    }
     if (row.kind === 'love-photo')
       keys.add('uploads/' + JSON.parse(String(row.payload)).assetId + '.webp');
     if (row.kind === 'album')

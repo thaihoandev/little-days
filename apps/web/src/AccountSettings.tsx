@@ -10,6 +10,8 @@ import { PasscodeSettings } from './DeviceLock.js';
 import { ArchiveImportCard } from './ArchiveImportCard.js';
 
 export type PublicUser = {
+  imagePreviewVersion?: number;
+  journalClipsVersion?: number;
   signatureFeaturesVersion?: number;
   personalArchiveVersion?: number;
   questionCatalogVersion?: number;

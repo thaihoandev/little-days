@@ -1,3 +1,5 @@
+import { normalizeClip } from './short-clips.js';
+import { clipKeys, clipUrls, type JournalClip } from '../../../packages/domain/journal-clips.js';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   BadRequestException,
@@ -49,7 +51,11 @@ export class ArchiveImporter {
     if (!account || account.deletingAt)
       throw new UnauthorizedException('Đăng nhập tài khoản trước khi khôi phục ZIP.');
     const input = archiveImportSchema.parse(body),
-      media = [...input.assets, ...input.audio];
+      media = [
+        ...input.assets,
+        ...input.audio,
+        ...input.clips.flatMap((c) => [c, { path: c.posterPath, sha256: c.posterSha256 }]),
+      ];
     if (
       files.length !== media.length ||
       files.reduce((total, f) => total + f.size, 0) > ARCHIVE_MAX_BYTES
@@ -79,7 +85,13 @@ export class ArchiveImporter {
         throw new BadRequestException('Sổ thiếu nhạc riêng.');
     }
     const id = hash(actor + ':' + input.archiveHash + ':' + input.kind + ':' + input.sourceId),
-      signature = hash(JSON.stringify(input)),
+      signature = hash(
+        JSON.stringify(
+          input.clips.length
+            ? input
+            : Object.fromEntries(Object.entries(input).filter(([key]) => key !== 'clips')),
+        ),
+      ),
       attempt = randomUUID(),
       targetId = randomUUID();
     const operation = await this.deletion.begin(actor),
@@ -125,6 +137,7 @@ export class ArchiveImporter {
       if (claim.completed) return await read(claim);
       const deadline = Date.now() + 180000,
         assets: Asset[] = [],
+        clips: JournalClip[] = [],
         audio: AudioAsset[] = [],
         mapping = new Map<string, string>();
       const put = async (key: string, bytes: Buffer, type: string) => {
@@ -162,6 +175,32 @@ export class ArchiveImporter {
           bytes: normalized.data.length,
           url: `/api/${input.kind === 'album' ? 'albums' : 'journal'}/${targetId}/assets/${newId}`,
         });
+      }
+      for (const item of input.clips) {
+        if (Date.now() >= deadline) throw new BadRequestException('Lần nhập hết thời gian.');
+        let normalized: Awaited<ReturnType<typeof normalizeClip>>;
+        try {
+          normalized = await normalizeClip(byPath.get(item.path)!.buffer);
+        } catch {
+          throw new BadRequestException('Clip trong ZIP không hợp lệ hoặc đang bận.');
+        }
+        const newId = randomUUID(),
+          keys = clipKeys(newId);
+        await put(keys[0], normalized.bytes, 'video/mp4');
+        await put(keys[1], normalized.poster, 'image/webp');
+        clips.push(
+          clipUrls(targetId, {
+            id: newId,
+            name: item.name,
+            width: normalized.width,
+            height: normalized.height,
+            duration: normalized.duration,
+            bytes: normalized.bytes.length,
+            posterBytes: normalized.poster.length,
+            url: '',
+            posterUrl: '',
+          }),
+        );
       }
       for (const item of input.audio) {
         const f = byPath.get(item.path)!;
@@ -249,7 +288,7 @@ export class ArchiveImporter {
           await this.journal.create(
             actor,
             { ...content, timelineId: privateSpaceId(actor) },
-            { id: targetId, assets, restoredPlan: content.plan ? true : undefined },
+            { id: targetId, assets, clips, restoredPlan: content.plan ? true : undefined },
           );
         }
         if (
