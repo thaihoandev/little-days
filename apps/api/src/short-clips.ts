@@ -19,7 +19,7 @@ export async function normalizeClip(input: Buffer) {
     throw new InvalidClipError('Clip tối đa 20 MB.');
   if (busy) throw new ClipBusyError('Đang tối ưu một clip khác. Hãy thử lại sau.');
   busy = true;
-  const deadline = Date.now() + 100000;
+  const deadline = Date.now() + 70000;
   let root: string | undefined;
   try {
     root = await mkdtemp(path.join(tmpdir(), 'little-days-clip-'));

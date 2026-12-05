@@ -517,7 +517,8 @@ export class JournalService {
           : undefined;
       },
       async (commit) => {
-        const deadline = Date.now() + 165000;
+        // Leave headroom under the 120s external-rewrite proxy timeout.
+        const deadline = Date.now() + 110000;
         const owner = await this.ownerOf(actor, id);
         if (((await this.owned(actor, id)).clips?.length || 0) >= 2)
           throw new BadRequestException('Mỗi dấu mốc tối đa 2 clip.');
