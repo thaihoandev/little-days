@@ -308,6 +308,32 @@ test('private clips: real MP4 normalization, receipts, ACL parity, history, ZIP,
     assert.deepEqual(await journal.archivedClip(owner, entry.id, clip.id, false), keys);
     await journal.purge(owner, entry.id, { expectedRevision: trashed.revision });
     for (const key of keys) await assert.rejects(store.read(key));
+    const malformed = randomUUID();
+    await db.insert('journal', malformed, outsider, { legacy: true });
+    const unused = await journal.create(owner, {
+        ...content,
+        title: 'Upload rejected before commit',
+      }),
+      serviceForFailure = journal as any,
+      originalFailureTimeline = serviceForFailure.withTimeline;
+    const usageBeforeFailure = (await resources.usage(owner)).storageBytes;
+    serviceForFailure.withTimeline = async () => {
+      throw Error('Fixture rejected write');
+    };
+    try {
+      await assert.rejects(
+        journal.uploadClip(owner, unused.id, file, randomUUID()),
+        /Fixture rejected write/,
+      );
+      assert.equal(
+        (await resources.usage(owner)).storageBytes,
+        usageBeforeFailure,
+        'Unrelated legacy data must not block cleanup of a confirmed unpublished clip',
+      );
+    } finally {
+      serviceForFailure.withTimeline = originalFailureTimeline;
+      await db.remove('journal', malformed);
+    }
     // Expose a client error while the real transaction still owns the writer lock.
     if (db.driver === 'postgresql')
       for (const media of ['clip', 'photo']) {
