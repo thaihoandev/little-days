@@ -308,6 +308,92 @@ test('private clips: real MP4 normalization, receipts, ACL parity, history, ZIP,
     assert.deepEqual(await journal.archivedClip(owner, entry.id, clip.id, false), keys);
     await journal.purge(owner, entry.id, { expectedRevision: trashed.revision });
     for (const key of keys) await assert.rejects(store.read(key));
+    // Expose a client error while the real transaction still owns the writer lock.
+    if (db.driver === 'postgresql')
+      for (const media of ['clip', 'photo']) {
+        const target = await journal.create(owner, { ...content, title: 'Uncertain ' + media });
+        let release!: () => void, wrote!: () => void, cleanup!: () => void;
+        const allowCommit = new Promise<void>((r) => (release = r)),
+          written = new Promise<void>((r) => (wrote = r)),
+          cleanupStarted = new Promise<void>((r) => (cleanup = r));
+        const service = journal as any,
+          originalTimeline = service.withTimeline,
+          originalCAS = db.compareAndSwap,
+          originalLock = journal.sharing.lock;
+        let inflight: Promise<unknown> | undefined,
+          locks = 0,
+          timer: ReturnType<typeof setTimeout> | undefined;
+        db.compareAndSwap = async function (...args: any[]) {
+          const saved = await originalCAS.apply(db, args as never);
+          if (args[0] === 'journal' && args[1] === target.id && saved) {
+            wrote();
+            await allowCommit;
+          }
+          return saved;
+        };
+        service.withTimeline = async (...args: any[]) => {
+          inflight = originalTimeline.apply(journal, args);
+          void inflight!.catch(() => {});
+          await written;
+          throw Error('Fixture ambiguous COMMIT');
+        };
+        journal.sharing.lock = async (...args: any[]) => {
+          if (++locks === 2) cleanup();
+          return originalLock.apply(journal.sharing, args as never);
+        };
+        const photo = await readFile(path.join(root, 'frame.png'));
+        const attempt: Promise<{ error?: Error }> = (
+          media === 'clip'
+            ? journal.uploadClip(owner, target.id, file, randomUUID())
+            : journal.upload(
+                owner,
+                target.id,
+                {
+                  buffer: photo,
+                  size: photo.length,
+                  originalname: 'frame.png',
+                } as Express.Multer.File,
+                randomUUID(),
+              )
+        ).then(
+          () => ({}),
+          (error) => ({ error }),
+        );
+        try {
+          await Promise.race([
+            cleanupStarted,
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(
+                () =>
+                  reject(Error('Cleanup must acquire the writer lock before checking references')),
+                7000,
+              );
+            }),
+          ]);
+          release();
+          const outcome = await attempt;
+          assert.match(outcome.error?.message || '', /Fixture ambiguous COMMIT/);
+          await inflight;
+          const retained = await journal.read(owner, target.id),
+            retainedKeys =
+              media === 'clip'
+                ? [...clipKeys(retained.clips![0].id)]
+                : ['journal/' + retained.assets[0].id + '.jpg'];
+          for (const key of retainedKeys)
+            assert.ok(
+              (await store.read(key)).length,
+              'An uncertain ' + media + ' commit must retain its published media',
+            );
+        } finally {
+          clearTimeout(timer);
+          release();
+          await inflight?.catch(() => {});
+          await attempt;
+          service.withTimeline = originalTimeline;
+          db.compareAndSwap = originalCAS;
+          journal.sharing.lock = originalLock;
+        }
+      }
     const importedEntry = await journal.read(owner, imported.id),
       importedKeys = clipKeys(importedEntry.clips![0].id);
     const receiptDeletion = await deletion.request(owner, 'fixture-password', security);

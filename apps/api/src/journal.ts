@@ -583,12 +583,7 @@ export class JournalService {
           throw new ConflictException('Dấu mốc vừa thay đổi. Thử lại clip chưa lưu.');
         } catch (error) {
           try {
-            const current = await this.db.get<JournalEntry>('journal', id);
-            if (
-              !current?.clips?.some((c) => c.id === clipId) &&
-              !(await this.resources.references()).has(keys[0])
-            )
-              for (const key of keys) await this.resources.remove(key);
+            await this.cleanupUnpublished(actor, owner, [...keys]);
           } catch {
             logEvent('journal_clip_cleanup_deferred');
           }
@@ -644,6 +639,15 @@ export class JournalService {
       if (!entry.clips?.some((c) => c.id === clipId)) throw new NotFoundException();
       return clipKeys(clipId);
     });
+  }
+  private async cleanupUnpublished(actor: string, owner: string, keys: string[]) {
+    // A read without the writer's lock can miss a COMMIT still finishing after connection loss.
+    const safe = await this.db.transaction(async () => {
+      await this.sharing.lock(owner, actor);
+      const references = await this.resources.references();
+      return keys.every((key) => !references.has(key));
+    });
+    if (safe) for (const key of keys) await this.resources.remove(key);
   }
   private async uploadPhoto(
     actor: string,
@@ -715,8 +719,7 @@ export class JournalService {
       throw new ConflictException('Dấu mốc đang thay đổi. Vui lòng tải ảnh lại.');
     } catch (error) {
       try {
-        const current = await this.db.get<JournalEntry>('journal', id);
-        if (!current?.assets.some((a) => a.id === assetId)) await this.resources.remove(key);
+        await this.cleanupUnpublished(actor, owner, [key]);
       } catch {
         logEvent('journal_media_cleanup_deferred');
       }
