@@ -41,19 +41,24 @@ export class TimelineSharing {
         await this.lock(actor);
         await this.verified(actor);
         for (const row of await this.db.query(
-          "SELECT id,payload FROM records WHERE kind='timeline-pair' AND owner=?",
+          "SELECT kind,id,payload FROM records WHERE kind IN ('timeline-pair','space-pair') AND owner=?",
           [actor],
         ))
           if ((JSON.parse(String(row.payload)).spaceId || actor) === spaceId)
-            await this.db.remove('timeline-pair', String(row.id));
+            await this.db.remove(String(row.kind), String(row.id));
         const token = randomBytes(32).toString('hex'),
           expiresAt = (await this.db.now()) + 15 * 60000;
-        await this.db.insert('timeline-pair', authHash(token), actor, {
-          owner: actor,
-          spaceId,
-          expiresAt,
-          revision: 0,
-        });
+        await this.db.insert(
+          spaceId === actor ? 'timeline-pair' : 'space-pair',
+          authHash(token),
+          actor,
+          {
+            owner: actor,
+            spaceId,
+            expiresAt,
+            revision: 0,
+          },
+        );
         return { token, expiresAt: new Date(expiresAt).toISOString() };
       });
     } finally {
@@ -67,7 +72,7 @@ export class TimelineSharing {
       return await this.db.transaction(async () => {
         await this.lock(actor);
         await this.db.query(
-          "DELETE FROM records WHERE kind='timeline-pair' AND owner=? AND COALESCE(" +
+          "DELETE FROM records WHERE kind IN ('timeline-pair','space-pair') AND owner=? AND COALESCE(" +
             (this.db.driver === 'postgresql'
               ? "payload::jsonb->>'spaceId'"
               : "json_extract(payload,'$.spaceId')") +
@@ -84,6 +89,7 @@ export class TimelineSharing {
     const { token } = z.object({ token: z.string().regex(/^[a-f0-9]{64}$/) }).parse(body),
       key = authHash(token);
     type Pair = {
+      recordKind?: 'timeline-pair' | 'space-pair';
       spaceId?: string;
       owner: string;
       expiresAt: number;
@@ -91,7 +97,13 @@ export class TimelineSharing {
       acceptedBy?: string;
       grantId?: string;
     };
-    const initial = await this.db.get<Pair>('timeline-pair', key);
+    const getPair = async () => {
+      for (const recordKind of ['timeline-pair', 'space-pair'] as const) {
+        const value = await this.db.get<Pair>(recordKind, key);
+        if (value) return { ...value, recordKind };
+      }
+    };
+    const initial = await getPair();
     if (!initial || initial.expiresAt <= (await this.db.now()))
       throw new NotFoundException('Mã kết đôi đã hết hạn hoặc đã được thu hồi.');
     await this.verified(initial.owner);
@@ -120,7 +132,7 @@ export class TimelineSharing {
         operations.push(await this.deletion.begin(id));
       return await this.db.transaction(async () => {
         await this.lock(initial.owner, actor);
-        const pair = await this.db.get<Pair>('timeline-pair', key);
+        const pair = await getPair();
         if (
           !pair ||
           pair.expiresAt <= (await this.db.now()) ||
@@ -143,7 +155,7 @@ export class TimelineSharing {
             action: 'accept',
           });
         if (
-          !(await this.db.compareAndSwap('timeline-pair', key, pair.owner, pair.revision, {
+          !(await this.db.compareAndSwap(pair.recordKind, key, pair.owner, pair.revision, {
             ...pair,
             revision: pair.revision + 1,
             acceptedBy: actor,

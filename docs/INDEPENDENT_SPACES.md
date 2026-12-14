@@ -19,7 +19,7 @@ API tự nâng cấp metadata của không gian chung cũ theo transaction khi k
 
 Migration ghi `ownerId` và `spaceId` rõ ràng, dùng CAS và marker để chạy lại an toàn. Không sao chép hoặc xóa media. Grant ID và thời điểm tham gia được giữ nguyên, nên epoch của nội dung đang khóa trong câu hỏi/lọ không bị đổi chỉ vì nâng cấp. Nội dung riêng tư không chuyển sang nhóm.
 
-Dấu mốc mới của một không gian có namespace `space-journal`; thành viên mới có `space-grant`/`space-member-index`. API cũ không hiểu các namespace này nên không vô tình mở dữ liệu nhóm mới qua quyền của nhóm cũ khi FE/API triển khai lệch thời điểm. Session có capability `independentSpacesVersion: 1`; FE chỉ hiện chức năng tạo/đổi tên khi API đã hỗ trợ.
+Dấu mốc mới của một không gian có namespace `space-journal`; thành viên mới có `space-grant`/`space-member-index`, QR nhóm mới có `space-pair`. API cũ không hiểu các namespace này nên không vô tình mở dữ liệu nhóm mới qua quyền của nhóm cũ khi FE/API triển khai lệch thời điểm. Session có capability `independentSpacesVersion: 1`; FE chỉ hiện chức năng tạo/đổi tên khi API đã hỗ trợ.
 
 Storage owner vẫn là tài khoản quản lý để giữ quota, upload receipt, backup, lịch sử và quy trình xóa tài khoản hiện có. **Quản lý xóa tài khoản thì các không gian họ quản lý bị xóa**, bao gồm dấu mốc do thành viên đóng góp; xóa tài khoản thành viên không xóa không gian của người quản lý. Ảnh do thành viên gửi vào lọ thuộc ledger của người gửi; khi metadata bị xóa, cleanup mồ côi xử lý theo retention hiện có. Không bổ sung tính năng chuyển chủ hoặc xóa cả không gian trong đợt này.
 

@@ -269,6 +269,19 @@ test('independent rooms isolate members, feed, map, photos, history, trash, ritu
     );
     await assert.rejects(recaps.list(c, { spaceId: one.id, weekStart: '2026-12-14' }), status(404));
     const pair = await f.journal.sharing.createPair(a, { spaceId: two.id });
+    const otherPair = await f.journal.sharing.createPair(a, { spaceId: one.id });
+    const legacyPair = await f.journal.sharing.createPair(a);
+    await f.journal.sharing.revokePair(a, { spaceId: one.id });
+    await assert.rejects(f.journal.sharing.pairing(b, { token: otherPair.token }), status(404));
+    assert.ok(
+      await f.journal.sharing.pairing(b, { token: legacyPair.token }),
+      'new room revocation does not invalidate legacy QR',
+    );
+    assert.equal(
+      await f.db.get('timeline-pair', authHash(pair.token)),
+      undefined,
+      'old API cannot accept a new-room token as a legacy invitation',
+    );
     assert.equal(
       (await f.journal.sharing.pairing(b, { token: pair.token })).spaceTitle,
       'Nhóm Chi đổi tên',
