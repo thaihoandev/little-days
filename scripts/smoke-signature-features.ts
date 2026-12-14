@@ -151,6 +151,13 @@ try {
         'Opening the app reuses the lock session instead of making a second request.',
       );
       const sharing = page.getByRole('dialog', { name: 'Chia sẻ dòng thời gian', exact: true });
+      await sharing.getByLabel('Tên không gian mới', { exact: true }).fill('Mình và người thương');
+      await sharing.getByRole('button', { name: 'Tạo không gian', exact: true }).click();
+      await expect(sharing.getByLabel('Tên không gian', { exact: true })).toHaveValue(
+        'Mình và người thương',
+      );
+      const sharedSpaceId = await sharing.getByLabel('Chọn không gian để quản lý').inputValue();
+      assert.ok(sharedSpaceId && sharedSpaceId !== actor.id);
       await sharing.getByRole('button', { name: 'Mã QR kết đôi', exact: true }).click();
       const issued = page.waitForResponse(
         (r) => r.url().endsWith('/api/timeline-pair') && r.request().method() === 'POST',
@@ -162,6 +169,7 @@ try {
       await expect(sharing.getByRole('img', { name: 'Mã QR mở lời mời kết đôi' })).toBeVisible();
       await page.screenshot({ path: `test-results/signature/qr-${width}.png` });
       await other.goto(origin + '/#pair=' + pair.token);
+      await expect(other.getByText('Mình và người thương', { exact: true })).toBeVisible();
       await expect(
         other.getByRole('button', { name: 'Đăng nhập / xác minh email', exact: true }),
       ).toBeVisible();
@@ -196,7 +204,7 @@ try {
             note: 'Một chút nhớ',
             kind: 'memory',
             annual: false,
-            timelineId: actor.id,
+            timelineId: sharedSpaceId,
             location: i === 0 ? { label: 'Hà Nội', latitude: 21.03, longitude: 105.85 } : null,
           },
         });

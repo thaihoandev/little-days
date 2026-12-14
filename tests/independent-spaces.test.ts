@@ -269,6 +269,10 @@ test('independent rooms isolate members, feed, map, photos, history, trash, ritu
     );
     await assert.rejects(recaps.list(c, { spaceId: one.id, weekStart: '2026-12-14' }), status(404));
     const pair = await f.journal.sharing.createPair(a, { spaceId: two.id });
+    assert.equal(
+      (await f.journal.sharing.pairing(b, { token: pair.token })).spaceTitle,
+      'Nhóm Chi đổi tên',
+    );
     const accepted = await f.journal.sharing.pairing(b, { token: pair.token }, true);
     assert.equal(accepted.spaceId, two.id);
     await f.journal.sharing.change(a, ac.id, { expectedRevision: ac.revision }, true);

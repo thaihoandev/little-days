@@ -131,7 +131,11 @@ export function PairingAccept({
   onDone: () => void;
   onRefresh: () => Promise<unknown>;
 }) {
-  const [preview, setPreview] = useState<{ displayName: string; own: boolean } | null>(null),
+  const [preview, setPreview] = useState<{
+      displayName: string;
+      own: boolean;
+      spaceTitle?: string;
+    } | null>(null),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
   const refresh = useRef(onRefresh);
@@ -170,7 +174,7 @@ export function PairingAccept({
   }, [user?.emailVerified]);
   useEffect(() => {
     let alive = true;
-    void api<{ displayName: string; own: boolean }>('/timeline-pair/preview', {
+    void api<{ displayName: string; own: boolean; spaceTitle?: string }>('/timeline-pair/preview', {
       method: 'POST',
       body: JSON.stringify({ token }),
     })
@@ -189,6 +193,7 @@ export function PairingAccept({
       <Heart />
       <span className="eyebrow">LỜI MỜI CÙNG GIỮ LẠI</span>
       <h2>{preview ? preview.displayName + ' mời bạn kết đôi' : 'Đang mở lời mời…'}</h2>
+      {preview?.spaceTitle && <strong>{preview.spaceTitle}</strong>}
       <p>
         Cùng thêm dấu mốc, ảnh và kế hoạch trong một không gian. Sổ và không gian riêng của bạn vẫn
         riêng tư.

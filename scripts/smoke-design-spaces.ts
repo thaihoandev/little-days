@@ -213,7 +213,8 @@ try {
       await expect(
         page.getByRole('dialog', { name: 'Chia sẻ dòng thời gian', exact: true }),
       ).toBeVisible();
-      await circles('.shared-space-members .user-avatar');
+      // Managers see the scoped member rows; avoid relying on the removed duplicate roster.
+      await circles('.timeline-member .user-avatar');
       await page.screenshot({ path: 'test-results/design-spaces-sharing-' + mobile + '.png' });
       await page.getByRole('button', { name: 'Đóng chia sẻ dòng thời gian', exact: true }).click();
       const spaces = await (await a.request.get(origin + '/api/timeline-sharing')).json();

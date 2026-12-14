@@ -99,6 +99,14 @@ export class TimelineSharing {
       if (initial.acceptedBy) throw new NotFoundException('Mã kết đôi đã được sử dụng.');
       return {
         displayName: (await profileView(this.db, initial.owner, 'Người thương')).displayName,
+        spaceTitle:
+          (
+            await this.db.owned<{ title: string }>(
+              'timeline-space',
+              initial.spaceId || initial.owner,
+              initial.owner,
+            )
+          )?.title || 'Không gian chung',
         expiresAt: new Date(initial.expiresAt).toISOString(),
         own: actor === initial.owner,
       };
