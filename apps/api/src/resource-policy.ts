@@ -203,7 +203,9 @@ export class ResourcePolicy {
     for (const row of albums)
       for (const asset of (JSON.parse(String(row.payload)) as Album).assets)
         add('uploads/' + asset.id + '.webp', String(row.owner), asset.bytes);
-    for (const row of await this.db.query("SELECT owner,payload FROM records WHERE kind='journal'"))
+    for (const row of await this.db.query(
+      "SELECT owner,payload FROM records WHERE kind IN ('journal','space-journal')",
+    ))
       for (const asset of (JSON.parse(String(row.payload)) as Album).assets)
         add('journal/' + asset.id + '.jpg', String(row.owner), asset.bytes);
     for (const row of await this.db.query(
@@ -212,10 +214,10 @@ export class ResourcePolicy {
       for (const asset of (JSON.parse(String(row.payload)) as { snapshot: Album }).snapshot.assets)
         add('journal/' + asset.id + '.jpg', String(row.owner), asset.bytes);
     for (const row of await this.db.query(
-      "SELECT kind,owner,payload FROM records WHERE kind IN ('journal','journal-version')",
+      "SELECT kind,owner,payload FROM records WHERE kind IN ('journal','space-journal','journal-version')",
     )) {
       const value = JSON.parse(String(row.payload)),
-        entry = row.kind === 'journal' ? value : value.snapshot;
+        entry = row.kind === 'journal' || row.kind === 'space-journal' ? value : value.snapshot;
       for (const c of (entry.clips || []) as JournalClip[]) {
         const keys = clipKeys(c.id);
         add(keys[0], String(row.owner), c.bytes);

@@ -573,6 +573,7 @@ export default function App() {
                 enhancedReady={typeof user.profileRevision === 'number'}
                 communityReady={user.journalFeatures === 1}
                 libraryReady={user.libraryVersion === 1}
+                independentSpacesReady={user.independentSpacesVersion === 1}
                 clipsReady={user.journalClipsVersion === 1}
                 weeklyReady={user.weeklyRecapVersion === 1}
                 onViewRecaps={() => navigate('/albums?kind=recap')}

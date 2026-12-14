@@ -1,3 +1,5 @@
+import { spaceCreateSchema, spaceRenameSchema } from '../../../packages/domain/journal.js';
+import { grantSpace, spaceOwner } from './space-scope.js';
 import {
   BadRequestException,
   ConflictException,
@@ -29,7 +31,9 @@ export class TimelineSharing {
       await this.db.query('SELECT pg_advisory_xact_lock(hashtext(?))', ['timeline:' + owner]);
     }
   }
-  async createPair(actor: string) {
+  async createPair(actor: string, raw: unknown = {}) {
+    const { spaceId = actor } = z.object({ spaceId: z.uuid().optional() }).parse(raw || {});
+    if ((await this.spaceOwner(spaceId)) !== actor) throw new ForbiddenException();
     await this.verified(actor);
     const operation = await this.deletion.begin(actor);
     try {
@@ -37,14 +41,16 @@ export class TimelineSharing {
         await this.lock(actor);
         await this.verified(actor);
         for (const row of await this.db.query(
-          "SELECT id FROM records WHERE kind='timeline-pair' AND owner=?",
+          "SELECT id,payload FROM records WHERE kind='timeline-pair' AND owner=?",
           [actor],
         ))
-          await this.db.remove('timeline-pair', String(row.id));
+          if ((JSON.parse(String(row.payload)).spaceId || actor) === spaceId)
+            await this.db.remove('timeline-pair', String(row.id));
         const token = randomBytes(32).toString('hex'),
           expiresAt = (await this.db.now()) + 15 * 60000;
         await this.db.insert('timeline-pair', authHash(token), actor, {
           owner: actor,
+          spaceId,
           expiresAt,
           revision: 0,
         });
@@ -54,14 +60,19 @@ export class TimelineSharing {
       await this.deletion.end(operation);
     }
   }
-  async revokePair(actor: string) {
+  async revokePair(actor: string, raw: unknown = {}) {
+    const { spaceId = actor } = z.object({ spaceId: z.uuid().optional() }).parse(raw || {});
     const operation = await this.deletion.begin(actor);
     try {
       return await this.db.transaction(async () => {
         await this.lock(actor);
         await this.db.query(
-          "DELETE FROM records WHERE kind='timeline-pair' AND owner=? RETURNING id",
-          [actor],
+          "DELETE FROM records WHERE kind='timeline-pair' AND owner=? AND COALESCE(" +
+            (this.db.driver === 'postgresql'
+              ? "payload::jsonb->>'spaceId'"
+              : "json_extract(payload,'$.spaceId')") +
+            ',owner)=? RETURNING id',
+          [actor, spaceId],
         );
         return { ok: true };
       });
@@ -73,6 +84,7 @@ export class TimelineSharing {
     const { token } = z.object({ token: z.string().regex(/^[a-f0-9]{64}$/) }).parse(body),
       key = authHash(token);
     type Pair = {
+      spaceId?: string;
       owner: string;
       expiresAt: number;
       revision: number;
@@ -108,12 +120,15 @@ export class TimelineSharing {
         )
           throw new NotFoundException('Mã kết đôi đã hết hạn hoặc đã được sử dụng.');
         if (pair.acceptedBy === actor) {
-          const grant = await this.db.get<TimelineGrant>('timeline-grant', pair.grantId!);
+          const grant = await this.getGrant(pair.grantId!);
           if (!grant || grant.memberId !== actor || grant.state !== 'active')
             throw new NotFoundException('Lời mời này không còn hiệu lực.');
-          return { spaceId: grant.timelineOwner };
+          return { spaceId: grantSpace(grant) };
         }
-        const grant = await this.invite(pair.owner, { email: member.email });
+        const grant = await this.invite(pair.owner, {
+          email: member.email,
+          spaceId: pair.spaceId || pair.owner,
+        });
         if (grant.state !== 'active')
           await this.change(actor, grant.id, {
             expectedRevision: grant.revision,
@@ -128,7 +143,7 @@ export class TimelineSharing {
           }))
         )
           throw new ConflictException('Mã kết đôi vừa thay đổi.');
-        return { spaceId: pair.owner };
+        return { spaceId: pair.spaceId || pair.owner };
       });
     } finally {
       for (const op of operations.reverse()) await this.deletion.end(op);
@@ -146,16 +161,90 @@ export class TimelineSharing {
       throw new ForbiddenException('Đăng nhập và xác minh email trước khi chia sẻ dòng thời gian.');
     return account;
   }
-  async access(actor: string, owner: string): Promise<TimelineGrant | undefined> {
-    if ((await this.deletion.blocked(owner)) || (await this.deletion.blocked(actor)))
-      throw new NotFoundException('Không tìm thấy dòng thời gian.');
-    if (actor === owner) return;
-    const grant = (await this.db.list<TimelineGrant>('timeline-grant', owner)).find(
-      (g) => g.memberId === actor && g.state === 'active',
+  async grantsFor(owner: string) {
+    const rows = await this.db.query(
+      "SELECT kind,payload FROM records WHERE kind IN ('timeline-grant','space-grant') AND owner=?",
+      [owner],
     );
-    if (!grant || !(await this.account(actor)) || !(await this.account(owner)))
-      throw new NotFoundException('Không tìm thấy dòng thời gian.');
+    return rows.map(
+      (r) => ({ ...JSON.parse(String(r.payload)), recordKind: r.kind }) as TimelineGrant,
+    );
+  }
+  async ownerAccess(actor: string, owner: string) {
+    if ((await this.deletion.blocked(owner)) || (await this.deletion.blocked(actor)))
+      throw new NotFoundException();
+    if (actor === owner) return;
+    if (!(await this.account(actor)) || !(await this.account(owner))) throw new NotFoundException();
+    if (!(await this.grantsFor(owner)).some((g) => g.memberId === actor && g.state === 'active'))
+      throw new NotFoundException();
+  }
+  async access(actor: string, owner: string, spaceId = owner): Promise<TimelineGrant | undefined> {
+    await this.ownerAccess(actor, owner);
+    if (actor === owner) return;
+    const grant = (await this.grantsFor(owner)).find(
+      (g) => g.memberId === actor && g.state === 'active' && grantSpace(g) === spaceId,
+    );
+    if (!grant) throw new NotFoundException('Không tìm thấy không gian.');
     return grant;
+  }
+  async spaceOwner(id: string) {
+    return spaceOwner(this.db, id);
+  }
+  async spaceGrants(actor: string, id: string) {
+    const owner = await this.spaceOwner(id);
+    await this.access(actor, owner, id);
+    return (await this.grantsFor(owner)).filter((g) => grantSpace(g) === id);
+  }
+  async createSpace(actor: string, raw: unknown) {
+    const input = spaceCreateSchema.parse(raw);
+    await this.verified(actor);
+    const op = await this.deletion.begin(actor);
+    try {
+      return await this.db.transaction(async () => {
+        await this.lock(actor);
+        await this.verified(actor);
+        if ((await this.db.list('timeline-space', actor)).length >= 10)
+          throw new BadRequestException('Tối đa 10 không gian do bạn quản lý.');
+        await freezeLegacyPrivate(this.db, actor);
+        const id = randomUUID();
+        await this.db.insert('timeline-space', id, actor, {
+          id,
+          ownerId: actor,
+          title: input.title,
+          revision: 0,
+          createdAt: new Date().toISOString(),
+          schemaVersion: 3,
+        });
+        return this.space(actor, id);
+      });
+    } finally {
+      await this.deletion.end(op);
+    }
+  }
+  async renameSpace(actor: string, id: string, raw: unknown) {
+    const input = spaceRenameSchema.parse(raw);
+    const owner = await this.spaceOwner(id);
+    if (owner !== actor) throw new ForbiddenException('Chỉ người quản lý được đổi tên không gian.');
+    const op = await this.deletion.begin(actor);
+    try {
+      return await this.db.transaction(async () => {
+        await this.lock(actor);
+        const current = await this.db.owned<Record<string, unknown>>('timeline-space', id, actor);
+        if (!current) throw new NotFoundException();
+        if (
+          !(await this.db.compareAndSwap('timeline-space', id, actor, input.expectedRevision, {
+            ...current,
+            title: input.title,
+            revision: input.expectedRevision + 1,
+            ownerId: actor,
+          }))
+        )
+          throw new ConflictException('Tên không gian vừa thay đổi.');
+        return this.space(actor, id);
+      });
+    } finally {
+      await this.deletion.end(op);
+    }
   }
   async state(actor: string): Promise<TimelineSharingState> {
     if (await this.deletion.blocked(actor)) throw new NotFoundException();
@@ -163,12 +252,15 @@ export class TimelineSharing {
     const decode = <T>(value: unknown): T =>
       (typeof value === 'string' ? JSON.parse(value) : value) as T;
     const primary = await this.db.query(
-      "SELECT kind,id,owner,payload FROM records WHERE (kind='timeline-grant' AND (owner=? OR id IN (SELECT id FROM records WHERE kind='timeline-member-index' AND owner=?))) OR (kind='timeline-space' AND owner=?) ORDER BY kind,id",
+      "SELECT kind,id,owner,payload FROM records WHERE (kind IN ('timeline-grant','space-grant') AND (owner=? OR id IN (SELECT id FROM records WHERE kind IN ('timeline-member-index','space-member-index') AND owner=?))) OR (kind='timeline-space' AND owner=?) ORDER BY kind,id",
       [actor, actor, actor],
     );
     const grants = primary
-      .filter((r) => r.kind === 'timeline-grant')
-      .map((r) => decode<TimelineGrant>(r.payload))
+      .filter((r) => r.kind === 'timeline-grant' || r.kind === 'space-grant')
+      .map((r) => ({
+        ...decode<TimelineGrant>(r.payload),
+        recordKind: r.kind as TimelineGrant['recordKind'],
+      }))
       .filter((g) => g.timelineOwner === actor || g.memberId === actor);
     const candidates = [
       ...new Set([
@@ -181,7 +273,7 @@ export class TimelineSharing {
     const incoming = candidates.filter((id) => id !== actor);
     const extra = incoming.length
       ? await this.db.query(
-          "SELECT payload FROM records WHERE kind='timeline-grant' AND owner IN (" +
+          "SELECT kind,payload FROM records WHERE kind IN ('timeline-grant','space-grant') AND owner IN (" +
             incoming.map(() => '?').join(',') +
             ') ORDER BY id',
           incoming,
@@ -189,7 +281,13 @@ export class TimelineSharing {
       : [];
     const allGrants = [
       ...new Map(
-        [...grants, ...extra.map((r) => decode<TimelineGrant>(r.payload))].map((g) => [g.id, g]),
+        [
+          ...grants,
+          ...extra.map((r) => ({
+            ...decode<TimelineGrant>(r.payload),
+            recordKind: r.kind as TimelineGrant['recordKind'],
+          })),
+        ].map((g) => [g.id, g]),
       ).values(),
     ];
     const people = [
@@ -228,8 +326,11 @@ export class TimelineSharing {
     };
     const metadata = new Map(
       rows
-        .filter((r) => r.kind === 'timeline-space' && r.id === r.owner)
-        .map((r) => [String(r.owner), decode<{ title: string }>(r.payload)]),
+        .filter((r) => r.kind === 'timeline-space')
+        .map((r) => [
+          String(r.id),
+          { ...decode<{ title: string; revision?: number }>(r.payload), ownerId: String(r.owner) },
+        ]),
     );
     const visible = grants
       .filter((g) => live(g.timelineOwner) && live(g.memberId))
@@ -238,6 +339,8 @@ export class TimelineSharing {
           member = profile(grant.memberId, grant.memberLabel);
         return {
           ...grant,
+          spaceId: grantSpace(grant),
+          spaceTitle: metadata.get(grantSpace(grant))?.title || 'Không gian chung',
           ownerLabel: owner.displayName,
           memberLabel: member.displayName,
           ...(grant.state === 'active'
@@ -246,33 +349,35 @@ export class TimelineSharing {
         };
       });
     const ids = [
-      ...new Set(
-        visible
-          .filter((g) => g.memberId === actor && g.state === 'active')
-          .map((g) => g.timelineOwner),
-      ),
-    ].filter((id) => id !== actor);
-    if (
-      primary.some(
-        (r) => r.owner === actor && (r.kind === 'timeline-space' || r.kind === 'timeline-grant'),
-      )
-    )
-      ids.push(actor);
-    const spaces: TimelineSpace[] = ids.sort().map((id) => ({
-      id,
-      title: metadata.get(id)?.title || 'Không gian chung',
-      shared: true,
-      members: [
-        ...new Set([
-          id,
-          ...allGrants
-            .filter((g) => g.timelineOwner === id && g.state === 'active' && live(g.memberId))
-            .map((g) => g.memberId),
-        ]),
-      ]
-        .sort()
-        .map((id) => ({ id, ...profile(id, 'Thành viên') })),
-    }));
+      ...new Set([
+        ...visible.filter((g) => g.memberId === actor && g.state === 'active').map(grantSpace),
+        ...primary
+          .filter((r) => r.kind === 'timeline-space' && r.owner === actor)
+          .map((r) => String(r.id)),
+        ...visible.filter((g) => g.timelineOwner === actor).map(grantSpace),
+      ]),
+    ];
+    const spaces: TimelineSpace[] = ids.sort().map((id) => {
+      const meta = metadata.get(id),
+        owner = meta?.ownerId || visible.find((g) => grantSpace(g) === id)?.timelineOwner || id;
+      return {
+        id,
+        title: meta?.title || 'Không gian chung',
+        ownerId: owner,
+        revision: meta?.revision ?? 0,
+        shared: true,
+        members: [
+          ...new Set([
+            owner,
+            ...allGrants
+              .filter((g) => grantSpace(g) === id && g.state === 'active' && live(g.memberId))
+              .map((g) => g.memberId),
+          ]),
+        ]
+          .sort()
+          .map((id) => ({ id, ...profile(id, 'Thành viên') })),
+      };
+    });
     spaces.unshift({
       id: privateSpaceId(actor),
       title: 'Không gian riêng',
@@ -293,11 +398,12 @@ export class TimelineSharing {
         members: [{ id: actor, ...(await profileView(this.db, actor, 'Bạn')) }],
       };
     }
-    await this.access(actor, id);
-    const active = (await this.db.list<TimelineGrant>('timeline-grant', id)).filter(
-      (g) => g.state === 'active',
+    const owner = await this.spaceOwner(id);
+    await this.access(actor, owner, id);
+    const active = (await this.grantsFor(owner)).filter(
+      (g) => grantSpace(g) === id && g.state === 'active',
     );
-    const ids = [id];
+    const ids = [owner];
     for (const grant of active) if (await this.account(grant.memberId)) ids.push(grant.memberId);
     const members = await Promise.all(
       [...new Set(ids)].sort().map(async (member) => ({
@@ -305,9 +411,15 @@ export class TimelineSharing {
         ...(await profileView(this.db, member, 'Thành viên')),
       })),
     );
-    const metadata = await this.db.owned<{ title: string }>('timeline-space', id, id);
+    const metadata = await this.db.owned<{ title: string; revision?: number }>(
+      'timeline-space',
+      id,
+      owner,
+    );
     return {
       id,
+      ownerId: owner,
+      revision: metadata?.revision ?? 0,
       title: metadata?.title || 'Không gian chung',
       shared: true,
       members,
@@ -318,49 +430,26 @@ export class TimelineSharing {
       throw new NotFoundException();
     if (actor === owner) return;
     if (!(await this.account(actor)) || !(await this.account(owner))) throw new NotFoundException();
-    const grants = [
-      ...(await this.db.list<TimelineGrant>('timeline-grant', actor)),
-      ...(await this.db.list<TimelineGrant>('timeline-grant', owner)),
-    ];
+    const [a, b] = await Promise.all([this.state(actor), this.state(owner)]);
     if (
-      !grants.some(
-        (g) =>
-          g.state === 'active' &&
-          ((g.timelineOwner === actor && g.memberId === owner) ||
-            (g.timelineOwner === owner && g.memberId === actor)),
+      !(a.spaces || []).some(
+        (x) => x.shared && (b.spaces || []).some((y) => y.shared && y.id === x.id),
       )
-    ) {
-      const membership = async (id: string) => [
-        id,
-        ...(await this.db.list<{ id: string }>('timeline-member-index', id)).map((i) => i.id),
-      ];
-      // Two collaborators may belong to the same space without owning either account.
-      const spaces = async (id: string) => {
-        const owners = [id];
-        for (const key of await membership(id)) {
-          const grant = await this.db.get<TimelineGrant>('timeline-grant', key);
-          if (
-            grant?.memberId === id &&
-            grant.state === 'active' &&
-            (await this.account(grant.timelineOwner))
-          )
-            owners.push(grant.timelineOwner);
-        }
-        return owners;
-      };
-      const [a, b] = await Promise.all([spaces(actor), spaces(owner)]);
-      if (!a.some((id) => b.includes(id))) throw new NotFoundException();
-    }
+    )
+      throw new NotFoundException();
   }
   async invite(actor: string, body: unknown) {
-    const { email } = z
+    const { email, spaceId = actor } = z
       .object({
+        spaceId: z.uuid().optional(),
         email: z
           .email()
           .max(254)
           .transform((s) => s.trim().toLowerCase()),
       })
       .parse(body);
+    if ((await this.spaceOwner(spaceId)) !== actor)
+      throw new ForbiddenException('Chỉ người quản lý được gửi lời mời.');
     const inviter = await this.verified(actor),
       recipient = await this.db.get<Account>('account', authHash(email));
     if (
@@ -380,16 +469,23 @@ export class TimelineSharing {
         await this.lock(actor, recipient.id);
         await this.verified(actor);
         await this.verified(recipient.id);
-        const grants = await this.db.list<TimelineGrant>('timeline-grant', actor),
+        const grants = (await this.grantsFor(actor)).filter((g) => grantSpace(g) === spaceId),
           previous = grants.find((g) => g.memberId === recipient.id);
         if (previous) return previous;
         if (grants.length >= 10)
           throw new BadRequestException('Tối đa 10 lời mời và thành viên cho mỗi dòng thời gian.');
-        if ((await this.db.list('timeline-member-index', recipient.id)).length >= 100)
+        if (
+          (await this.db.list('timeline-member-index', recipient.id)).length +
+            (await this.db.list('space-member-index', recipient.id)).length >=
+          100
+        )
           throw new BadRequestException(
             'Người nhận đã có quá nhiều dòng thời gian và lời mời. Hãy thử lại sau.',
           );
+        const recordKind = spaceId === actor ? 'timeline-grant' : 'space-grant';
         const grant: TimelineGrant = {
+          spaceId,
+          recordKind,
           id: randomUUID(),
           timelineOwner: actor,
           memberId: recipient.id,
@@ -401,17 +497,30 @@ export class TimelineSharing {
           createdAt: new Date().toISOString(),
         };
         await freezeLegacyPrivate(this.db, actor);
-        await this.db.insert('timeline-grant', grant.id, actor, grant);
-        await this.db.insert('timeline-space', actor, actor, {
-          id: actor,
+        await this.db.insert(recordKind, grant.id, actor, grant);
+        await this.db.insert('timeline-space', spaceId, actor, {
+          id: spaceId,
+          ownerId: actor,
+          revision: 0,
           title: 'Không gian chung',
         });
-        await this.db.insert('timeline-member-index', grant.id, recipient.id, { id: grant.id });
+        await this.db.insert(
+          recordKind === 'space-grant' ? 'space-member-index' : 'timeline-member-index',
+          grant.id,
+          recipient.id,
+          { id: grant.id },
+        );
         return grant;
       });
     } finally {
       for (const operation of operations.reverse()) await this.deletion.end(operation);
     }
+  }
+  async getGrant(id: string) {
+    const old = await this.db.get<TimelineGrant>('timeline-grant', id);
+    if (old) return { ...old, recordKind: 'timeline-grant' as const };
+    const next = await this.db.get<TimelineGrant>('space-grant', id);
+    return next ? { ...next, recordKind: 'space-grant' as const } : undefined;
   }
   async change(actor: string, id: string, body: unknown, remove = false) {
     const input = z
@@ -421,7 +530,7 @@ export class TimelineSharing {
         showOnCalendar: z.boolean().optional(),
       })
       .parse(body);
-    const original = await this.db.get<TimelineGrant>('timeline-grant', id);
+    const original = await this.getGrant(id);
     if (!original || (original.timelineOwner !== actor && original.memberId !== actor))
       throw new NotFoundException();
     const operations: string[] = [];
@@ -430,13 +539,16 @@ export class TimelineSharing {
         operations.push(await this.deletion.begin(owner));
       return await this.db.transaction(async () => {
         await this.lock(original.timelineOwner, original.memberId);
-        const current = await this.db.get<TimelineGrant>('timeline-grant', id);
+        const current = await this.getGrant(id);
         if (!current) throw new NotFoundException();
         if (current.revision !== input.expectedRevision)
           throw new ConflictException('Lời mời vừa thay đổi. Hãy tải lại.');
         if (remove) {
-          await this.db.remove('timeline-member-index', id);
-          await this.db.remove('timeline-grant', id);
+          await this.db.remove(
+            current.recordKind === 'space-grant' ? 'space-member-index' : 'timeline-member-index',
+            id,
+          );
+          await this.db.remove(current.recordKind || 'timeline-grant', id);
           return { ok: true };
         }
         if (current.memberId !== actor)
@@ -463,7 +575,7 @@ export class TimelineSharing {
         };
         if (
           !(await this.db.compareAndSwap(
-            'timeline-grant',
+            current.recordKind || 'timeline-grant',
             id,
             current.timelineOwner,
             input.expectedRevision,

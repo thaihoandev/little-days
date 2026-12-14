@@ -6,6 +6,7 @@ import path from 'node:path';
 import { ensureBrowser } from '@remotion/renderer';
 
 const suites = [
+  ['independent-spaces', 'scripts/smoke-independent-spaces.ts'],
   ['media-experience', 'scripts/smoke-media-experience.ts'],
   ['read-efficiency', 'scripts/smoke-read-efficiency.ts'],
   ['moment-composer', 'scripts/smoke-moment-composer.ts'],

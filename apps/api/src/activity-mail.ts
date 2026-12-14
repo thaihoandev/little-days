@@ -38,7 +38,7 @@ export class ActivityMail {
   async invitation(grant: TimelineGrant): Promise<ActivityDelivery> {
     const valid = async () => {
       const current = await this.db.owned<TimelineGrant>(
-        'timeline-grant',
+        grant.recordKind || 'timeline-grant',
         grant.id,
         grant.timelineOwner,
       );

@@ -1,3 +1,4 @@
+import { grantSpace, spaceField } from './space-scope.js';
 import { NotFoundException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import type { Repository } from './database.js';
@@ -65,15 +66,17 @@ export class SharedActivity {
         marks = owners.map(() => '?').join(',');
       const grants = (
         await this.db.query(
-          `SELECT payload FROM records WHERE kind='timeline-grant' AND owner IN (${marks})`,
-          owners,
+          "SELECT payload FROM records WHERE kind IN ('timeline-grant','space-grant') AND owner IN (" +
+            spaces.map(() => '?').join(',') +
+            ')',
+          spaces.map((s) => s.ownerId || s.id),
         )
       ).map((r) => JSON.parse(String(r.payload)) as TimelineGrant);
       const scopes = new Map(
         spaces.map((s) => {
           const active = grants.filter(
             (g) =>
-              g.timelineOwner === s.id &&
+              grantSpace(g) === s.id &&
               g.state === 'active' &&
               s.members.some((m) => m.id === g.memberId),
           );
@@ -99,7 +102,7 @@ export class SharedActivity {
           ? `${alias}.payload::jsonb->>'${name}'`
           : `json_extract(${alias}.payload,'$.${name}')`;
       const rows = await this.db.query(
-        `SELECT r.id,r.owner,${field('createdBy')} AS author,${field('createdAt')} AS at,${field('date')} AS day FROM records r WHERE r.kind='journal' AND r.owner IN (${marks}) AND ${sharedJournalSql(this.db.driver)} AND ${field('deletedAt')} IS NULL AND ${field('createdAt')}>=? AND ${field('createdBy')}!=? ORDER BY ${field('createdAt')} DESC,r.id DESC LIMIT 200`,
+        `SELECT r.id,${spaceField(this.db.driver)} AS owner,${field('createdBy')} AS author,${field('createdAt')} AS at,${field('date')} AS day FROM records r WHERE r.kind IN ('journal','space-journal') AND ${spaceField(this.db.driver)} IN (${marks}) AND ${sharedJournalSql(this.db.driver)} AND ${field('deletedAt')} IS NULL AND ${field('createdAt')}>=? AND ${field('createdBy')}!=? ORDER BY ${field('createdAt')} DESC,r.id DESC LIMIT 200`,
         [...owners, since, actor],
       );
       for (const r of rows) {
@@ -119,7 +122,7 @@ export class SharedActivity {
           ? "jsonb_array_length(COALESCE(e.payload::jsonb->'assets','[]'::jsonb))"
           : "json_array_length(COALESCE(json_extract(e.payload,'$.assets'),'[]'))";
       const photos = await this.db.query(
-        `SELECT r.owner,${field('actorId')} AS author,${field('createdAt')} AS at,e.id AS entry_id,${field('date', 'e')} AS day FROM records r JOIN records e ON e.kind='journal' AND e.id=${field('entryId')} AND e.owner=r.owner WHERE r.kind='journal-version' AND r.owner IN (${marks}) AND ${field('action')}='photo' AND ${field('createdAt')}>=? AND ${field('actorId')}!=? AND ${sharedJournalSql(this.db.driver, 'e')} AND ${field('deletedAt', 'e')} IS NULL AND ${assets}>0 ORDER BY ${field('createdAt')} DESC,r.id DESC LIMIT 200`,
+        `SELECT ${spaceField(this.db.driver, 'e')} AS owner,${field('actorId')} AS author,${field('createdAt')} AS at,e.id AS entry_id,${field('date', 'e')} AS day FROM records r JOIN records e ON e.kind IN ('journal','space-journal') AND e.id=${field('entryId')} AND e.owner=r.owner WHERE r.kind='journal-version' AND ${spaceField(this.db.driver, 'e')} IN (${marks}) AND ${field('action')}='photo' AND ${field('createdAt')}>=? AND ${field('actorId')}!=? AND ${sharedJournalSql(this.db.driver, 'e')} AND ${field('deletedAt', 'e')} IS NULL AND ${assets}>0 ORDER BY ${field('createdAt')} DESC,r.id DESC LIMIT 200`,
         [...owners, since, actor],
       );
       const seen = new Set<string>();

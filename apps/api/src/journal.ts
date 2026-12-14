@@ -1,3 +1,4 @@
+import { grantSpace, spaceField } from './space-scope.js';
 import {
   BadRequestException,
   ConflictException,
@@ -50,31 +51,71 @@ export class JournalService {
   ) {
     this.sharing = new TimelineSharing(db, deletion);
   }
+  async record(id: string) {
+    return (
+      (await this.db.get<JournalEntry>('journal', id)) ||
+      (await this.db.get<JournalEntry>('space-journal', id))
+    );
+  }
+  async recordOwner(id: string) {
+    return (await this.db.owner('journal', id)) || (await this.db.owner('space-journal', id));
+  }
+  private async entries(owner: string) {
+    return [
+      ...(await this.db.list<JournalEntry>('journal', owner)),
+      ...(await this.db.list<JournalEntry>('space-journal', owner)),
+    ];
+  }
+  private async casEntry(id: string, owner: string, revision: number, next: JournalEntry) {
+    const previous = (await this.db.owner('journal', id)) ? 'journal' : 'space-journal';
+    const kind =
+      next.visibility !== 'private' && next.spaceId && next.spaceId !== owner
+        ? 'space-journal'
+        : 'journal';
+    if (kind === previous) return this.db.compareAndSwap(kind, id, owner, revision, next);
+    return (
+      (
+        await this.db.query(
+          'UPDATE records SET kind=?,payload=?,revision=? WHERE kind=? AND id=? AND owner=? AND revision=? RETURNING id',
+          [kind, JSON.stringify(next), next.revision, previous, id, owner, revision],
+        )
+      ).length > 0
+    );
+  }
+  private async entryAccess(actor: string, owner: string, entry: JournalEntry) {
+    if (actor !== owner && (await privateEntry(this.db, owner, entry)))
+      throw new NotFoundException();
+    return this.sharing.access(actor, owner, entry.spaceId || owner);
+  }
   private async ownerOf(actor: string, id: string) {
-    const owner = await this.db.owner('journal', id);
+    const owner = await this.recordOwner(id);
     if (!owner) throw new NotFoundException('Không tìm thấy dấu mốc.');
-    await this.sharing.access(actor, owner);
-    const entry = await this.db.get<JournalEntry>('journal', id);
+    const entry = await this.record(id);
     if (!entry || (actor !== owner && (await privateEntry(this.db, owner, entry))))
       throw new NotFoundException('Không tìm thấy dấu mốc.');
+    await this.entryAccess(actor, owner, entry);
     return owner;
   }
   private async present(actor: string, owner: string, entry: JournalEntry): Promise<JournalEntry> {
     entry = (await this.decorate(actor, owner, [entry]))[0];
     if (actor === owner) return entry;
-    const grant = (await this.sharing.access(actor, owner))!;
+    const grant = (await this.sharing.access(actor, owner, entry.spaceId || owner))!;
     const profile = await profileView(this.db, owner, grant.ownerLabel);
     return {
       ...entry,
-      timelineId: owner,
+      timelineId: entry.spaceId || owner,
       timelineLabel: entry.spaceTitle || 'Không gian chung',
       timelineAvatarUrl: profile.avatarUrl,
       calendarVisible: grant.showOnCalendar,
     };
   }
-  async decorate(actor: string, owner: string, entries: JournalEntry[]) {
-    const space = await this.sharing.space(actor, owner),
-      members = new Map(space.members.map((m) => [m.id, m]));
+  async decorate(
+    actor: string,
+    owner: string,
+    entries: JournalEntry[],
+    knownSpaces?: import('../../../packages/domain/journal.js').TimelineSpace[],
+  ) {
+    const spaces = knownSpaces || (await this.sharing.state(actor)).spaces || [];
     const legacy = entries.filter((e) => !e.createdBy),
       creators = new Map<string, string>();
     if (legacy.length) {
@@ -91,8 +132,10 @@ export class JournalService {
     const legacyShared = await hasSharedHistory(this.db, owner);
     return entries.map((entry) => {
       const isPrivate = entry.visibility ? entry.visibility === 'private' : !legacyShared;
+      const spaceId = isPrivate ? privateSpaceId(owner) : entry.spaceId || owner,
+        space = spaces.find((s) => s.id === spaceId);
       const createdBy = entry.createdBy || creators.get(entry.id),
-        author = createdBy ? members.get(createdBy) : undefined;
+        author = space?.members.find((m) => m.id === createdBy);
       return {
         ...entry,
         createdBy,
@@ -100,8 +143,8 @@ export class JournalService {
         authorAvatarUrl: author?.avatarUrl,
         visibility: isPrivate ? ('private' as const) : ('shared' as const),
         canChangeSpace: actor === owner,
-        spaceId: isPrivate ? privateSpaceId(owner) : space.id,
-        spaceTitle: isPrivate ? 'Không gian riêng' : space.title,
+        spaceId,
+        spaceTitle: isPrivate ? 'Không gian riêng' : space?.title || 'Không gian chung',
       };
     });
   }
@@ -115,9 +158,26 @@ export class JournalService {
             .map((g) => g.timelineOwner),
         ]),
       ].sort();
+    const memberSpaces = sharing.grants
+      .filter((g) => g.memberId === actor && g.state === 'active')
+      .map(grantSpace);
     const rows = await this.db.query(
-      `SELECT kind,id,owner,revision FROM records r WHERE kind IN ('journal','profile','timeline-heading','timeline-space') AND owner IN (${owners.map(() => '?').join(',')}) AND (r.kind<>'journal' OR r.owner=? OR ${sharedJournalSql(this.db.driver)}) AND (r.kind<>'timeline-heading' OR r.owner=?) ORDER BY kind,id`,
-      [...owners, actor, actor],
+      `SELECT kind,id,owner,revision FROM records r WHERE kind IN ('journal','space-journal','profile','timeline-heading','timeline-space') AND owner IN (${owners.map(() => '?').join(',')}) AND (r.kind NOT IN ('journal','space-journal') OR r.owner=? OR (${sharedJournalSql(this.db.driver)} AND ${spaceField(this.db.driver)} IN (${
+        sharing.grants
+          .filter((g) => g.memberId === actor && g.state === 'active')
+          .map(() => '?')
+          .join(',') || "''"
+      }))) AND (r.kind<>'timeline-heading' OR r.owner=?) AND (r.kind<>'timeline-space' OR r.owner=? OR r.id IN (${memberSpaces.map(() => '?').join(',') || "''"})) ORDER BY kind,id`,
+      [
+        ...owners,
+        actor,
+        ...sharing.grants
+          .filter((g) => g.memberId === actor && g.state === 'active')
+          .map(grantSpace),
+        actor,
+        actor,
+        ...memberSpaces,
+      ],
     );
     const scope = createHash('sha256')
       .update(
@@ -148,12 +208,16 @@ export class JournalService {
     current?: JournalEntry,
     personal = false,
     restoringPlan = false,
+    spaceId?: string,
   ) {
     if (!content.plan) return;
     const members = new Set(
-      (await this.sharing.space(actor, personal ? privateSpaceId(owner) : owner)).members.map(
-        (m) => m.id,
-      ),
+      (
+        await this.sharing.space(
+          actor,
+          personal ? privateSpaceId(owner) : spaceId || current?.spaceId || owner,
+        )
+      ).members.map((m) => m.id),
     );
     for (const task of content.plan.checklist) {
       if (!task.assigneeId || members.has(task.assigneeId)) continue;
@@ -176,7 +240,7 @@ export class JournalService {
         operations.push(await this.deletion.begin(id));
       return await this.db.transaction(async () => {
         await this.sharing.lock(owner, actor);
-        await this.sharing.access(actor, owner);
+        await this.sharing.ownerAccess(actor, owner);
         return action();
       });
     } finally {
@@ -191,36 +255,42 @@ export class JournalService {
       await this.deletion.end(operation);
     }
   }
-  async list(owner: string) {
-    const entries = (await this.db.list<JournalEntry>('journal', owner)).filter(
-      (e) => !e.deletedAt,
-    );
-    const { grants } = await this.sharing.state(owner);
-    for (const grant of grants.filter((g) => g.memberId === owner && g.state === 'active')) {
-      await this.sharing.access(owner, grant.timelineOwner);
-      entries.push(
-        ...(await this.db.list<JournalEntry>('journal', grant.timelineOwner))
-          .filter((e) => !e.deletedAt && e.visibility !== 'private')
-          .map((entry) => ({
-            ...entry,
-            timelineId: grant.timelineOwner,
-            timelineLabel: grant.ownerLabel,
-            timelineAvatarUrl: grant.ownerAvatarUrl,
-            calendarVisible: grant.showOnCalendar,
-          })),
+  async list(actor: string) {
+    const state = await this.sharing.state(actor),
+      grants = state.grants.filter((g) => g.memberId === actor && g.state === 'active');
+    const owners = [...new Set([actor, ...grants.map((g) => g.timelineOwner)])],
+      result: JournalEntry[] = [];
+    for (const owner of owners) {
+      const rows = (await this.entries(owner)).filter(
+        (e) =>
+          !e.deletedAt &&
+          (owner === actor ||
+            grants.some(
+              (g) =>
+                g.timelineOwner === owner &&
+                grantSpace(g) === (e.spaceId || owner) &&
+                e.visibility !== 'private',
+            )),
       );
+      const profile = owner === actor ? undefined : await profileView(this.db, owner, 'Thành viên');
+      for (const entry of await this.decorate(actor, owner, rows, state.spaces)) {
+        const grant = grants.find(
+          (g) => g.timelineOwner === owner && grantSpace(g) === entry.spaceId,
+        );
+        result.push(
+          owner === actor
+            ? entry
+            : {
+                ...entry,
+                timelineId: entry.spaceId,
+                timelineLabel: entry.spaceTitle,
+                timelineAvatarUrl: profile?.avatarUrl,
+                calendarVisible: grant!.showOnCalendar,
+              },
+        );
+      }
     }
-    const presented: JournalEntry[] = [];
-    for (const timeline of [...new Set(entries.map((e) => e.timelineId || owner))]) {
-      presented.push(
-        ...(await this.decorate(
-          owner,
-          timeline,
-          entries.filter((e) => (e.timelineId || owner) === timeline),
-        )),
-      );
-    }
-    return presented.sort(
+    return result.sort(
       (a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt),
     );
   }
@@ -256,7 +326,7 @@ export class JournalService {
   }
   async owned(actor: string, id: string) {
     await this.ownerOf(actor, id);
-    const entry = await this.db.get<JournalEntry>('journal', id);
+    const entry = await this.record(id);
     if (!entry || entry.deletedAt) throw new NotFoundException('Không tìm thấy dấu mốc.');
     return entry;
   }
@@ -270,11 +340,11 @@ export class JournalService {
         ? `r.payload::jsonb->'${key}'`
         : `json_extract(r.payload,'$.${key}')`;
     const rows = await this.db.query(
-      `SELECT r.owner,${array('assets')} AS assets,${array('clips')} AS clips FROM records r WHERE r.kind='journal' AND r.id=? AND ${text('r.payload', 'deletedAt')} IS NULL
+      `SELECT r.owner,${array('assets')} AS assets,${array('clips')} AS clips FROM records r WHERE r.kind IN ('journal','space-journal') AND r.id=? AND ${text('r.payload', 'deletedAt')} IS NULL
       AND NOT EXISTS(SELECT 1 FROM account_deletions d WHERE d.owner=r.owner OR d.owner=?)
       AND (r.owner=? OR (${sharedJournalSql(this.db.driver)} AND EXISTS(
         SELECT 1 FROM records g JOIN records a ON a.kind='account' AND a.owner=? JOIN records o ON o.kind='account' AND o.owner=r.owner
-        WHERE g.kind='timeline-grant' AND g.owner=r.owner AND ${text('g.payload', 'memberId')}=? AND ${text('g.payload', 'state')}='active'
+        WHERE g.kind IN ('timeline-grant','space-grant') AND g.owner=r.owner AND ${text('g.payload', 'memberId')}=? AND ${text('g.payload', 'state')}='active' AND COALESCE(${text('g.payload', 'spaceId')},g.owner)=${spaceField(this.db.driver)}
         AND ${text('a.payload', 'deletingAt')} IS NULL AND ${text('o.payload', 'deletingAt')} IS NULL)))`,
       [id, actor, actor, actor, actor],
     );
@@ -299,12 +369,13 @@ export class JournalService {
     const content = journalContentSchema.parse(body);
     const { timelineId } = z.object({ timelineId: z.uuid().optional() }).parse(body);
     const personal = timelineId === privateSpaceId(actor);
-    const owner = personal ? actor : timelineId || actor;
+    const selectedSpace = personal ? undefined : timelineId;
+    const owner = personal ? actor : timelineId ? await this.sharing.spaceOwner(timelineId) : actor;
     return this.withTimeline(actor, owner, () =>
       this.db.transaction(async () => {
         if (this.db.driver === 'postgresql')
           await this.db.query('SELECT pg_advisory_xact_lock(hashtext(?))', ['journal:' + owner]);
-        if ((await this.db.list('journal', owner)).length >= 500)
+        if ((await this.entries(owner)).length >= 500)
           throw new BadRequestException('Tối đa 500 dấu mốc và ghi chú.');
         const now = new Date().toISOString(),
           entry: JournalEntry = {
@@ -313,6 +384,7 @@ export class JournalService {
               personal || (!timelineId && !(await hasSharedHistory(this.db, owner)))
                 ? 'private'
                 : 'shared',
+            ...(selectedSpace ? { spaceId: selectedSpace } : {}),
             createdBy: actor,
             updatedBy: actor,
             id: initial?.id ?? randomUUID(),
@@ -329,15 +401,27 @@ export class JournalService {
           undefined,
           entry.visibility === 'private',
           initial?.restoredPlan === true,
+          selectedSpace,
         );
+        await this.sharing.access(actor, owner, selectedSpace || owner);
         if (entry.visibility === 'shared') {
+          entry.spaceId = selectedSpace || owner;
           await freezeLegacyPrivate(this.db, owner);
-          await this.db.insert('timeline-space', owner, owner, {
-            id: owner,
+          await this.db.insert('timeline-space', entry.spaceId || owner, owner, {
+            id: entry.spaceId || owner,
+            ownerId: owner,
+            revision: 0,
             title: 'Không gian chung',
           });
         }
-        await this.db.insert('journal', entry.id, owner, entry);
+        await this.db.insert(
+          entry.spaceId && entry.spaceId !== owner && entry.visibility === 'shared'
+            ? 'space-journal'
+            : 'journal',
+          entry.id,
+          owner,
+          entry,
+        );
         await this.checkpoint(owner, actor, entry, 'create');
         return this.present(actor, owner, entry);
       }),
@@ -365,13 +449,19 @@ export class JournalService {
       if (input.spaceId) {
         if (actor !== owner)
           throw new ForbiddenException('Chỉ người quản lý dữ liệu được đổi không gian lưu.');
-        if (input.spaceId !== owner && input.spaceId !== privateSpaceId(owner))
-          throw new BadRequestException('Không gian lưu không hợp lệ.');
-        entry.visibility = input.spaceId === owner ? 'shared' : 'private';
+        if (
+          input.spaceId !== privateSpaceId(owner) &&
+          (await this.sharing.spaceOwner(input.spaceId)) !== owner
+        )
+          throw new BadRequestException('Chỉ chuyển giữa các không gian do bạn quản lý.');
+        entry.visibility = input.spaceId === privateSpaceId(owner) ? 'private' : 'shared';
+        entry.spaceId = entry.visibility === 'shared' ? input.spaceId : undefined;
         if (entry.visibility === 'shared') {
           await freezeLegacyPrivate(this.db, owner, id);
-          await this.db.insert('timeline-space', owner, owner, {
-            id: owner,
+          await this.db.insert('timeline-space', entry.spaceId || owner, owner, {
+            id: entry.spaceId || owner,
+            ownerId: owner,
+            revision: 0,
             title: 'Không gian chung',
           });
         }
@@ -382,6 +472,8 @@ export class JournalService {
         input.content,
         current,
         await privateEntry(this.db, owner, entry),
+        false,
+        entry.spaceId,
       );
       if (current.kind === 'plan' && entry.kind === 'memory')
         entry.plan = { ...(entry.plan || { checklist: [] }), status: 'completed' };
@@ -390,7 +482,7 @@ export class JournalService {
           ? current.completedAt || new Date().toISOString()
           : undefined;
       await this.checkpoint(owner, owner, current, 'previous');
-      if (!(await this.db.compareAndSwap('journal', id, owner, input.expectedRevision, entry)))
+      if (!(await this.casEntry(id, owner, input.expectedRevision, entry)))
         throw new ConflictException(
           'Dấu mốc vừa thay đổi. Tải lại trước khi lưu; nội dung bạn đang nhập vẫn được giữ.',
         );
@@ -412,7 +504,7 @@ export class JournalService {
         deletedAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
-      if (!(await this.db.compareAndSwap('journal', id, owner, expectedRevision, next)))
+      if (!(await this.casEntry(id, owner, expectedRevision, next)))
         throw new ConflictException('Dấu mốc vừa thay đổi.');
       await this.checkpoint(owner, actor, next, 'trash');
       return { ok: true, cleanupPending: false };
@@ -427,7 +519,7 @@ export class JournalService {
     const operation = await this.deletion.begin(owner);
     try {
       const entry = await this.withTimeline(actor, owner, async () => {
-        const entry = await this.db.get<JournalEntry>('journal', id);
+        const entry = await this.record(id);
         if (!entry?.deletedAt) throw new BadRequestException('Chuyển dấu mốc vào thùng rác trước.');
         if (entry.revision !== expectedRevision)
           throw new ConflictException('Dấu mốc vừa thay đổi. Tải lại trước khi xóa.');
@@ -449,7 +541,7 @@ export class JournalService {
           ...journalClipKeys(entry),
         ]);
         const removed = await this.db.query(
-          "DELETE FROM records WHERE kind='journal' AND id=? AND owner=? AND revision=? RETURNING id",
+          "DELETE FROM records WHERE kind IN ('journal','space-journal') AND id=? AND owner=? AND revision=? RETURNING id",
           [id, owner, expectedRevision],
         );
         if (!removed.length)
@@ -572,8 +664,7 @@ export class JournalService {
               commit(clipId, async () => {
                 if ((await this.owned(actor, id)).revision !== current.revision) return null;
                 await this.checkpoint(owner, owner, current, 'previous');
-                if (!(await this.db.compareAndSwap('journal', id, owner, current.revision, next)))
-                  return null;
+                if (!(await this.casEntry(id, owner, current.revision, next))) return null;
                 await this.checkpoint(owner, actor, next, 'clip');
                 return this.present(actor, owner, next);
               }),
@@ -624,8 +715,7 @@ export class JournalService {
         updatedAt: new Date().toISOString(),
       };
       await this.checkpoint(owner, owner, current, 'previous');
-      if (!(await this.db.compareAndSwap('journal', id, owner, expectedRevision, next)))
-        throw new ConflictException();
+      if (!(await this.casEntry(id, owner, expectedRevision, next))) throw new ConflictException();
       await this.checkpoint(owner, actor, next, 'remove-clip');
       return this.present(actor, owner, next);
     });
@@ -645,7 +735,7 @@ export class JournalService {
     const safe = await this.db.transaction(async () => {
       await this.sharing.lock(owner, actor);
       // Imports copy journal media to fresh keys; these keys belong to this entry and its history.
-      const current = await this.db.get<JournalEntry>('journal', id),
+      const current = await this.record(id),
         versions = await this.versions(owner, id);
       const snapshots = [...(current ? [current] : []), ...versions.map((v) => v.snapshot)];
       const references = new Set(
@@ -707,8 +797,7 @@ export class JournalService {
           commit(assetId, async () => {
             if ((await this.owned(actor, id)).revision !== current.revision) return null;
             await this.checkpoint(owner, owner, current, 'previous');
-            if (!(await this.db.compareAndSwap('journal', id, owner, current.revision, entry)))
-              return null;
+            if (!(await this.casEntry(id, owner, current.revision, entry))) return null;
             await this.checkpoint(owner, actor, entry, 'photo');
             return this.present(actor, owner, entry);
           }),
@@ -754,7 +843,7 @@ export class JournalService {
           updatedAt: new Date().toISOString(),
         };
         await this.checkpoint(owner, owner, current, 'previous');
-        if (!(await this.db.compareAndSwap('journal', id, owner, expectedRevision, entry)))
+        if (!(await this.casEntry(id, owner, expectedRevision, entry)))
           throw new ConflictException('Dấu mốc vừa thay đổi. Vui lòng tải lại.');
         await this.checkpoint(owner, actor, entry, 'remove-photo');
         return this.present(actor, owner, entry);
@@ -770,11 +859,10 @@ export class JournalService {
   ) {
     const owner = await this.ownerOf(actor, id);
     return this.withTimeline(actor, owner, async () => {
-      const entry = await this.db.get<JournalEntry>('journal', id);
+      const entry = await this.record(id);
       if (!entry || (!trashed && entry.deletedAt))
         throw new NotFoundException('Không tìm thấy dấu mốc.');
-      if (actor !== owner && (await privateEntry(this.db, owner, entry)))
-        throw new NotFoundException('Không tìm thấy dấu mốc.');
+      await this.entryAccess(actor, owner, entry);
       return action(entry, owner);
     });
   }
@@ -832,26 +920,27 @@ export class JournalService {
     }
   }
   async trash(actor: string) {
-    const owners = [
-      actor,
-      ...(await this.sharing.state(actor)).grants
-        .filter((g) => g.state === 'active' && g.memberId === actor)
-        .map((g) => g.timelineOwner),
-    ];
-    const rows: JournalEntry[] = [];
-    for (const owner of owners) {
-      await this.sharing.access(actor, owner);
-      for (const entry of await this.db.list<JournalEntry>('journal', owner))
-        if (entry.deletedAt && (owner === actor || !(await privateEntry(this.db, owner, entry))))
+    const state = await this.sharing.state(actor),
+      grants = state.grants.filter((g) => g.state === 'active' && g.memberId === actor),
+      rows: JournalEntry[] = [];
+    for (const owner of [...new Set([actor, ...grants.map((g) => g.timelineOwner)])])
+      for (const entry of await this.entries(owner))
+        if (
+          entry.deletedAt &&
+          (owner === actor ||
+            (entry.visibility !== 'private' &&
+              grants.some(
+                (g) => g.timelineOwner === owner && grantSpace(g) === (entry.spaceId || owner),
+              )))
+        )
           rows.push({
             ...(await this.present(actor, owner, entry)),
             clips: entry.clips?.map((c) => clipUrls(entry.id, c, 'journal-trash')),
             assets: entry.assets.map((a) => ({
               ...a,
-              url: `/api/journal-trash/${entry.id}/assets/${a.id}`,
+              url: '/api/journal-trash/' + entry.id + '/assets/' + a.id,
             })),
           });
-    }
     return rows.sort((a, b) => b.deletedAt!.localeCompare(a.deletedAt!));
   }
   async restore(actor: string, id: string, body: unknown, versionId?: string) {
@@ -871,6 +960,7 @@ export class JournalService {
       const next: JournalEntry = {
         ...(version?.snapshot || current),
         visibility: (await privateEntry(this.db, owner, current)) ? 'private' : 'shared',
+        spaceId: current.spaceId,
         deletedAt: undefined,
         revision: current.revision + 1,
         updatedAt: new Date().toISOString(),
@@ -880,7 +970,7 @@ export class JournalService {
           url: `/api/journal/${id}/assets/${a.id}`,
         })),
       };
-      if (!(await this.db.compareAndSwap('journal', id, owner, expectedRevision, next)))
+      if (!(await this.casEntry(id, owner, expectedRevision, next)))
         throw new ConflictException('Dấu mốc vừa thay đổi.');
       await this.checkpoint(owner, actor, next, versionId ? 'restore-version' : 'restore');
       return this.present(actor, owner, next);

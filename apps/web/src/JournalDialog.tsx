@@ -387,7 +387,7 @@ export function JournalDialog({
                     !separateSpaces ||
                     !entry?.canChangeSpace ||
                     t.id === ownerId ||
-                    spaces.some((s) => s.id === t.id && !s.shared),
+                    spaces.some((s) => s.id === t.id && (!s.shared || s.ownerId === ownerId)),
                 )
                 .map((t) => (
                   <option key={t.id} value={t.id}>

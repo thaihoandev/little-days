@@ -4,6 +4,8 @@ Tài liệu hướng dẫn được tập trung tại đây. Xem [README dự á
 
 ## Sử dụng
 
+- [Nhiều không gian độc lập, chuyển dữ liệu cũ và quyền thành viên](INDEPENDENT_SPACES.md)
+
 - [Clip dấu mốc, popup ảnh và card ghép ảnh](SHORT_CLIPS_AND_PHOTO_EXPERIENCE.md)
 
 - [Giảm request trùng, kiểm tra quyền nhẹ và bản đồ toàn cầu](READS_AND_WORLD_MAP.md)

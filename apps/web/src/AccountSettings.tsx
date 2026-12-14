@@ -26,6 +26,7 @@ export type PublicUser = {
   remindersVersion?: number;
   sharedPlansVersion?: number;
   spacesVersion?: number;
+  independentSpacesVersion?: number;
   designCatalogVersion?: number;
   showHolidays?: boolean;
   libraryVersion?: number;

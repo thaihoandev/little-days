@@ -2,6 +2,8 @@
 
 Phạm vi được yêu cầu: quota → retention/cleanup → giám sát → staging/PostgreSQL → load test và pilot, cùng cải thiện editor/video và quy trình backup.
 
+- [x] Nhiều không gian độc lập có tên/thành viên riêng; migration giữ dữ liệu và quyền chung cũ, QR/lịch/câu hỏi/lọ/recap theo không gian. Xem [INDEPENDENT_SPACES.md](INDEPENDENT_SPACES.md) về lifecycle, quyền và kiểm chứng.
+
 - [x] Mã sửa recurrence/ngày sắp tới theo lịch đang xem, popup gọn, thẻ Hôm nay và lọ giấy/kính; xem [CALENDAR_AND_DAILY_POLISH.md](CALENDAR_AND_DAILY_POLISH.md).
 
 - [x] Recap ảnh theo tuần đã có mã: chọn 1–9 ảnh chung, lưu collage sửa được, xuất PNG, bộ lọc recap; khung ảnh mới và thiệp cuộn. Xem [WEEKLY_DESIGN_REFRESH.md](WEEKLY_DESIGN_REFRESH.md).

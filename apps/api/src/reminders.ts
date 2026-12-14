@@ -115,10 +115,10 @@ export class ReminderService {
   private async resolve(actor: string, raw: ReminderSource): Promise<SourceView> {
     const source = reminderSourceSchema.parse(raw);
     if (source.kind === 'journal') {
-      const owner = await this.db.owner('journal', source.id);
+      const owner = await this.journal.recordOwner(source.id);
       if (!owner) throw new NotFoundException();
-      const grant = await this.journal.sharing.access(actor, owner),
-        entry = await this.journal.owned(actor, source.id);
+      const entry = await this.journal.owned(actor, source.id),
+        grant = await this.journal.sharing.access(actor, owner, entry.spaceId || owner);
       return {
         title: entry.title,
         date: entry.date,

@@ -198,28 +198,61 @@ export class AccountDeletion {
         'timeline-grant',
         userId,
       );
-      for (const index of await this.db.list<{ id: string }>('timeline-member-index', userId)) {
-        const grant = await this.db.get<{ id: string; memberId: string; timelineOwner: string }>(
-          'timeline-grant',
-          index.id,
-        );
+      grants.push(
+        ...(await this.db.list<{ id: string; memberId: string; timelineOwner: string }>(
+          'space-grant',
+          userId,
+        )),
+      );
+      for (const index of [
+        ...(await this.db.list<{ id: string }>('timeline-member-index', userId)),
+        ...(await this.db.list<{ id: string }>('space-member-index', userId)),
+      ]) {
+        const grant =
+          (await this.db.get<{ id: string; memberId: string; timelineOwner: string }>(
+            'timeline-grant',
+            index.id,
+          )) ||
+          (await this.db.get<{ id: string; memberId: string; timelineOwner: string }>(
+            'space-grant',
+            index.id,
+          ));
         if (grant?.memberId === userId) grants.push(grant);
       }
       for (const grant of grants.sort((a, b) => a.id.localeCompare(b.id))) {
+        await this.db.remove('space-member-index', grant.id);
+        await this.db.remove('space-grant', grant.id);
         await this.db.remove('timeline-member-index', grant.id);
         await this.db.remove('timeline-grant', grant.id);
       }
+      // Room metadata is retired atomically. Media remains in its author ledger until orphan cleanup.
       // Text contributions belong to their author; remove them immediately on deletion.
       // When the space anchor is deleted, remove orphaned contributions by other members too.
+      const ownedSpaces = [
+        userId,
+        ...(
+          await this.db.query("SELECT id FROM records WHERE kind='timeline-space' AND owner=?", [
+            userId,
+          ])
+        ).map((r) => String(r.id)),
+      ];
       const spaceField =
         this.db.driver === 'postgresql'
           ? "payload::jsonb->>'spaceId'"
           : "json_extract(payload,'$.spaceId')";
       await this.db.query(
-        "DELETE FROM records WHERE kind IN ('couple-answer','love-note') AND (owner=? OR " +
+        "DELETE FROM records WHERE kind IN ('couple-answer','love-note','love-photo') AND (owner=? OR " +
           spaceField +
-          '=?) RETURNING id',
-        [userId, userId],
+          ' IN (' +
+          ownedSpaces.map(() => '?').join(',') +
+          ')) RETURNING id',
+        [userId, ...ownedSpaces],
+      );
+      await this.db.query(
+        "DELETE FROM records WHERE kind IN ('couple-round','question-preferences') AND owner IN (" +
+          ownedSpaces.map(() => '?').join(',') +
+          ') RETURNING id',
+        ownedSpaces,
       );
       await this.db.query(
         "UPDATE render_jobs SET cancel_requested=1,phase=CASE WHEN queue_state='queued' THEN 'canceled' ELSE phase END,queue_state=CASE WHEN queue_state='queued' THEN 'canceled' ELSE queue_state END WHERE owner=? AND queue_state IN ('queued','running') RETURNING id",
@@ -253,16 +286,19 @@ export class AccountDeletion {
     );
     for (const album of await this.db.list<Album>('album', owner))
       for (const asset of album.assets) keys.add('uploads/' + asset.id + '.webp');
-    for (const entry of await this.db.list<{ assets: { id: string }[] }>('journal', owner))
+    for (const entry of [
+      ...(await this.db.list<{ assets: { id: string }[] }>('journal', owner)),
+      ...(await this.db.list<{ assets: { id: string }[] }>('space-journal', owner)),
+    ])
       for (const asset of entry.assets) keys.add('journal/' + asset.id + '.jpg');
     for (const version of await this.db.list<{ snapshot: { assets: { id: string }[] } }>(
       'journal-version',
       owner,
     ))
       for (const asset of version.snapshot.assets) keys.add('journal/' + asset.id + '.jpg');
-    for (const kind of ['journal', 'journal-version'])
+    for (const kind of ['journal', 'space-journal', 'journal-version'])
       for (const value of await this.db.list<any>(kind, owner))
-        for (const key of journalClipKeys(kind === 'journal' ? value : value.snapshot))
+        for (const key of journalClipKeys(kind !== 'journal-version' ? value : value.snapshot))
           keys.add(key);
     const profile = await this.db.get<{ avatar?: { id: string } }>('profile', owner);
     if (profile?.avatar) keys.add('uploads/' + profile.avatar.id + '.webp');

@@ -119,6 +119,7 @@ export default function JournalDashboard({
   displayName,
   enhancedReady,
   clipsReady = false,
+  independentSpacesReady = false,
   communityReady = false,
   libraryReady = false,
   remindersReady = false,
@@ -147,6 +148,7 @@ export default function JournalDashboard({
   displayName?: string;
   enhancedReady: boolean;
   clipsReady?: boolean;
+  independentSpacesReady?: boolean;
   communityReady?: boolean;
   libraryReady?: boolean;
   remindersReady?: boolean;
@@ -1918,6 +1920,8 @@ export default function JournalDashboard({
       )}
       {sharingOpen && (
         <TimelineSharingPanel
+          independent={independentSpacesReady}
+          onSelectSpace={setSelectedTimeline}
           state={sharing}
           spaceId={currentSpace?.id}
           verified={verified}

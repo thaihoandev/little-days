@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from './api.js';
 import { Heart, Copy, QrCode } from 'lucide-react';
 import type { PublicUser } from './AccountSettings.js';
-export function PairingCard({ verified }: { verified: boolean }) {
+export function PairingCard({ verified, spaceId }: { verified: boolean; spaceId?: string }) {
   const [qr, setQr] = useState(''),
     [link, setLink] = useState(''),
     [expires, setExpires] = useState(''),
@@ -46,6 +46,7 @@ export function PairingCard({ verified }: { verified: boolean }) {
             try {
               const value = await api<{ token: string; expiresAt: string }>('/timeline-pair', {
                 method: 'POST',
+                body: JSON.stringify({ spaceId }),
               });
               const url = location.origin + '/#pair=' + value.token;
               setLink(url);
@@ -90,7 +91,10 @@ export function PairingCard({ verified }: { verified: boolean }) {
               onClick={async () => {
                 setBusy(true);
                 try {
-                  await api('/timeline-pair', { method: 'DELETE' });
+                  await api('/timeline-pair', {
+                    method: 'DELETE',
+                    body: JSON.stringify({ spaceId }),
+                  });
                   setQr('');
                   setLink('');
                   setExpires('');

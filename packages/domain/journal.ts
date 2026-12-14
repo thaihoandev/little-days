@@ -95,6 +95,9 @@ export type JournalReaction = {
   emoji: string;
 };
 export type TimelineGrant = {
+  spaceId?: string;
+  spaceTitle?: string;
+  recordKind?: 'timeline-grant' | 'space-grant';
   acceptedAt?: string;
   ownerAvatarUrl?: string;
   memberAvatarUrl?: string;
@@ -109,6 +112,8 @@ export type TimelineGrant = {
   createdAt: string;
 };
 export type TimelineSpace = {
+  ownerId?: string;
+  revision?: number;
   id: string;
   title: string;
   shared: boolean;
@@ -156,3 +161,8 @@ export function memoriesOnThisDay<T extends Pick<JournalEntry, 'date' | 'kind' |
     )
     .sort((a, b) => b.date.localeCompare(a.date));
 }
+
+export const spaceCreateSchema = z.object({ title: z.string().trim().min(1).max(80) });
+export const spaceRenameSchema = spaceCreateSchema.extend({
+  expectedRevision: z.number().int().nonnegative(),
+});

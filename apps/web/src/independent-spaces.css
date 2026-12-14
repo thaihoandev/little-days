@@ -1,0 +1,59 @@
+.independent-space-manager {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #fffaf8;
+}
+.independent-space-manager form {
+  display: flex;
+  align-items: end;
+  gap: 10px;
+}
+.independent-space-manager label {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+  font-size: 12px;
+  font-weight: 500;
+}
+.independent-space-manager input,
+.independent-space-manager select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+}
+.independent-space-manager .button {
+  min-height: 44px;
+  flex-shrink: 0;
+}
+.independent-space-manager p {
+  margin: 0;
+}
+@media (max-width: 600px) {
+  .independent-space-manager {
+    padding: 12px;
+  }
+  .independent-space-manager form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .independent-space-manager .button {
+    width: 100%;
+  }
+}
+.space-create-details {
+  border-top: 1px solid #e8e4ec;
+  padding-top: 0.55rem;
+}
+.space-create-details summary {
+  cursor: pointer;
+  color: #b33e59;
+  font-weight: 650;
+  padding: 0.4rem 0;
+}
+.space-create-details form {
+  margin-top: 0.5rem;
+}

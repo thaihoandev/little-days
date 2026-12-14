@@ -79,3 +79,5 @@ if (
 }
 
 import './media-experience.css';
+
+import './independent-spaces.css';

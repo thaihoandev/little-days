@@ -46,6 +46,7 @@ try {
       'tests/journal.test.ts',
       'tests/journal-clips.test.ts',
       'tests/timeline-sharing.test.ts',
+      'tests/independent-spaces.test.ts',
       'tests/couple-rituals.test.ts',
       'tests/portable-experience.test.ts',
       'tests/signature-features.test.ts',

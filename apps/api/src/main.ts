@@ -1,3 +1,4 @@
+import { migrateIndependentSpaces } from './independent-spaces.js';
 import { longInvitation } from '../../../packages/domain/long-invitation.js';
 import { personalArchive } from './personal-archive.js';
 import { ArchiveImporter } from './archive-import.js';
@@ -534,15 +535,26 @@ class AppController {
   ) {
     await streamObject(res, await profiles.avatar(req.userId, id), 'webp');
   }
+  @Post('spaces') async createIndependentSpace(@Req() req: UserRequest, @Body() body: unknown) {
+    await security.rateLimit('spaces-create:' + req.userId, 10, 60000);
+    return journal.sharing.createSpace(req.userId, body);
+  }
+  @Patch('spaces/:id') async renameIndependentSpace(
+    @Req() req: UserRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    return journal.sharing.renameSpace(req.userId, id, body);
+  }
   @Get('timeline-sharing') async timelineSharing(@Req() req: UserRequest) {
     return journal.sharing.state(req.userId);
   }
-  @Post('timeline-pair') async createPair(@Req() req: UserRequest) {
+  @Post('timeline-pair') async createPair(@Req() req: UserRequest, @Body() body: unknown) {
     await security.rateLimit('pair-create:' + req.userId, 6, 60000);
-    return journal.sharing.createPair(req.userId);
+    return journal.sharing.createPair(req.userId, body);
   }
-  @Delete('timeline-pair') async revokePair(@Req() req: UserRequest) {
-    return journal.sharing.revokePair(req.userId);
+  @Delete('timeline-pair') async revokePair(@Req() req: UserRequest, @Body() body: unknown) {
+    return journal.sharing.revokePair(req.userId, body);
   }
   @Post('timeline-pair/preview') async previewPair(@Req() req: UserRequest, @Body() body: unknown) {
     await security.rateLimit('pair-preview:' + req.userId, 20, 60000);
@@ -907,6 +919,7 @@ class AppController {
       designExperienceVersion: 1,
       sharedPlansVersion: 1,
       spacesVersion: 2,
+      independentSpacesVersion: 1,
       designCatalogVersion: 2,
       showHolidays:
         (await repository.get<{ showHolidays: boolean }>('reminder-preferences', req.userId))
@@ -1890,6 +1903,7 @@ await jobs.init();
 await security.init();
 await deletion.init();
 await resources.init();
+await migrateIndependentSpaces(repository, journal.sharing, deletion);
 await store.ready();
 await resources.reconcile();
 await deletion.start();

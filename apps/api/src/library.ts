@@ -1,3 +1,4 @@
+import { grantSpace, spaceField } from './space-scope.js';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -68,13 +69,13 @@ export class LibraryService {
     // Batch membership/account/profile checks instead of fetching each member in a loop.
     const rows = await this.db.query(
       `SELECT g.payload AS grant,p.payload AS profile FROM records ix
-      JOIN records g ON g.kind='timeline-grant' AND g.id=ix.id
+      JOIN records g ON g.kind IN ('timeline-grant','space-grant') AND g.id=ix.id
       JOIN records member ON member.kind='account' AND member.owner=ix.owner
       JOIN records own ON own.kind='account' AND own.owner=g.owner
       LEFT JOIN records p ON p.kind='profile' AND p.owner=g.owner
       LEFT JOIN account_deletions od ON od.owner=g.owner
       LEFT JOIN account_deletions md ON md.owner=ix.owner
-      WHERE ix.kind='timeline-member-index' AND ix.owner=? AND ${this.text('g.payload', 'memberId')}=?
+      WHERE ix.kind IN ('timeline-member-index','space-member-index') AND ix.owner=? AND ${this.text('g.payload', 'memberId')}=?
       AND ${this.text('g.payload', 'timelineOwner')}=g.owner AND ${this.text('g.payload', 'state')}='active'
       AND ${this.text('member.payload', 'deletingAt')} IS NULL AND ${this.text('own.payload', 'deletingAt')} IS NULL
       AND od.owner IS NULL AND md.owner IS NULL`,
@@ -92,11 +93,15 @@ export class LibraryService {
       };
     });
     const owners = [...new Set([actor, ...grants.map((g) => g.timelineOwner)])].sort();
-    if (timeline !== 'all' && timeline !== privateSpaceId(actor) && !owners.includes(timeline))
-      throw new NotFoundException('Không tìm thấy dòng thời gian.');
+    let selectedOwner = actor;
+    if (timeline !== 'all' && timeline !== privateSpaceId(actor))
+      selectedOwner = (await this.journal.sharing.space(actor, timeline)).ownerId || timeline;
     return {
-      owners: timeline === 'all' ? owners : [timeline === privateSpaceId(actor) ? actor : timeline],
+      owners: timeline === 'all' ? owners : [selectedOwner],
       grants,
+      visibleSpaces: [...new Set(grants.map(grantSpace))].sort(),
+      selectedSpace:
+        timeline === 'all' || timeline === privateSpaceId(actor) ? undefined : timeline,
     };
   }
   async summaries(actor: string): Promise<AlbumSummary[]> {
@@ -155,16 +160,36 @@ export class LibraryService {
     actor: string,
     photos: boolean,
     view: 'all' | 'private' | 'shared',
+    visibleSpaces: string[],
+    selectedSpace?: string,
   ) {
     const albumOwner = view !== 'shared' && owners.includes(actor) ? actor : '';
     const p = 'r.payload',
       t = (key: string) => this.text(p, key),
       j = (key: string) => this.json(p, key);
     const shared = sharedJournalSql(this.db.driver);
+    const foreign = visibleSpaces.length
+      ? spaceField(this.db.driver) + ' IN (' + visibleSpaces.map(() => '?').join(',') + ')'
+      : '0=1';
     const privacy =
-      view === 'all' ? `(r.owner=? OR ${shared})` : view === 'private' ? `NOT ${shared}` : shared;
-    const allowed = `r.owner IN (${owners.map(() => '?').join(',')}) AND ${t('deletedAt')} IS NULL AND ${privacy}`;
-    const scopeValues = view === 'all' ? [...owners, actor] : owners;
+      view === 'private'
+        ? 'NOT ' + shared
+        : view === 'shared'
+          ? shared + ' AND ' + spaceField(this.db.driver) + '=? AND (r.owner=? OR ' + foreign + ')'
+          : '(r.owner=? OR (' + shared + ' AND ' + foreign + '))';
+    const allowed =
+      'r.owner IN (' +
+      owners.map(() => '?').join(',') +
+      ') AND ' +
+      t('deletedAt') +
+      ' IS NULL AND ' +
+      privacy;
+    const scopeValues =
+      view === 'private'
+        ? owners
+        : view === 'shared'
+          ? [...owners, selectedSpace!, actor, ...visibleSpaces]
+          : [...owners, actor, ...visibleSpaces];
     if (photos) {
       const item = (origin: 'album' | 'milestone') =>
         this.object({
@@ -176,7 +201,7 @@ export class LibraryService {
           ...(origin === 'album' ? { albumId: 'r.id' } : {}),
         });
       return {
-        sql: `SELECT ${item('milestone')} AS item,r.owner FROM documents r,${this.each(j('assets'), 'a')} WHERE r.kind='journal' AND ${allowed}
+        sql: `SELECT ${item('milestone')} AS item,r.owner FROM documents r,${this.each(j('assets'), 'a')} WHERE r.kind IN ('journal','space-journal') AND ${allowed}
         UNION ALL SELECT ${item('album')} AS item,r.owner FROM documents r,${this.each(j('assets'), 'a')} WHERE r.kind='album' AND r.owner=?`,
         values: [...scopeValues, albumOwner],
       };
@@ -211,7 +236,7 @@ export class LibraryService {
       assets: nested(assets),
     });
     return {
-      sql: `SELECT ${this.pg ? 'r.payload' : 'json(r.payload)'} AS item,r.owner FROM documents r WHERE r.kind='journal' AND ${allowed}
+      sql: `SELECT ${this.pg ? 'r.payload' : 'json(r.payload)'} AS item,r.owner FROM documents r WHERE r.kind IN ('journal','space-journal') AND ${allowed}
       UNION ALL SELECT ${start} AS item,r.owner FROM documents r WHERE r.kind='album' AND r.owner=?
       UNION ALL SELECT ${memory} AS item,r.owner FROM documents r,${this.each(j('memories'), 'm')} WHERE r.kind='album' AND r.owner=?`,
       values: [...scopeValues, albumOwner, albumOwner],
@@ -224,14 +249,14 @@ export class LibraryService {
     map = false,
   ): Promise<LibraryPage<FeedEntry | LibraryPhoto>> {
     const input = querySchema.parse(raw),
-      { owners, grants } = await this.scope(actor, input.timeline);
+      { owners, grants, visibleSpaces, selectedSpace } = await this.scope(actor, input.timeline);
     const view =
       input.timeline === 'all'
         ? 'all'
         : input.timeline === privateSpaceId(actor)
           ? 'private'
           : 'shared';
-    const source = this.sources(owners, actor, photos, view),
+    const source = this.sources(owners, actor, photos, view, visibleSpaces, selectedSpace),
       date = this.text('item', 'date'),
       created = photos ? date : `COALESCE(${this.text('item', 'createdAt')},${date})`,
       key = this.text('item', photos ? 'key' : 'id');
@@ -264,9 +289,23 @@ export class LibraryService {
     const projection = this.pg
       ? `payload::jsonb ${omitted.map((key) => `- '${key}'`).join(' ')}`
       : `jsonb(json_remove(payload,${omitted.map((key) => `'$.${key}'`).join(',')}))`;
-    const base = `WITH documents AS MATERIALIZED (SELECT kind,id,owner,${projection} AS payload FROM records WHERE (kind='journal' AND owner IN (${owners.map(() => '?').join(',')})) OR (kind='album' AND owner=?)),feed AS (${source.sql}) SELECT item,owner FROM feed${clauses.length ? ' WHERE ' + clauses.join(' AND ') : ''}`;
+    const base = `WITH documents AS MATERIALIZED (SELECT kind,id,owner,${projection} AS payload FROM records WHERE (kind IN ('journal','space-journal') AND owner IN (${owners.map(() => '?').join(',')})) OR (kind='album' AND owner=?)),feed AS (${source.sql}) SELECT item,owner FROM feed${clauses.length ? ' WHERE ' + clauses.join(' AND ') : ''}`;
     const fingerprint = createHash('sha256')
-      .update(JSON.stringify([actor, owners, input.q, input.kind, input.source, photos, map, view]))
+      .update(
+        JSON.stringify([
+          actor,
+          owners,
+          visibleSpaces,
+          selectedSpace,
+          grants.map((g) => [g.id, g.revision, g.showOnCalendar]).sort(),
+          input.q,
+          input.kind,
+          input.source,
+          photos,
+          map,
+          view,
+        ]),
+      )
       .digest('hex')
       .slice(0, 24);
     let after = '',
@@ -311,9 +350,13 @@ export class LibraryService {
       const items = selected.map((row) => {
         const item = decode<FeedEntry | LibraryPhoto>(row.item);
         if (!photos && row.owner !== actor) {
-          const grant = grants.find((g) => g.timelineOwner === row.owner)!;
+          const grant = grants.find(
+            (g) =>
+              g.timelineOwner === row.owner &&
+              grantSpace(g) === ((item as FeedEntry).spaceId || row.owner),
+          )!;
           Object.assign(item, {
-            timelineId: row.owner,
+            timelineId: (item as FeedEntry).spaceId || row.owner,
             timelineLabel: grant.ownerLabel,
             timelineAvatarUrl: grant.ownerAvatarUrl,
             calendarVisible: grant.showOnCalendar,
@@ -371,9 +414,17 @@ export class LibraryService {
   }
   private mapProjection() {
     const fields = Object.fromEntries(
-      ['id', 'title', 'date', 'kind', 'createdAt', 'updatedAt', 'createdBy', 'visibility'].map(
-        (key) => [key, this.text('item', key)],
-      ),
+      [
+        'id',
+        'title',
+        'date',
+        'kind',
+        'createdAt',
+        'updatedAt',
+        'createdBy',
+        'visibility',
+        'spaceId',
+      ].map((key) => [key, this.text('item', key)]),
     );
     const first = this.json('item', this.pg ? 'assets.0' : 'assets[0]');
     const assets = this.pg

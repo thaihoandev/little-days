@@ -1,8 +1,10 @@
 # Trạng thái triển khai Little Days
 
-Ngày cập nhật: **05/12/2026**.
+Ngày cập nhật: **14/12/2026**.
 
 ## Kết quả hiện tại
+
+Ngày 14/12/2026: triển khai nhiều không gian có tên và thành viên riêng; dấu mốc/lịch/bản đồ/câu hỏi/lọ/recap kiểm tra đúng không gian. Migration metadata có CAS giữ ID, dữ liệu và quyền chung cũ; namespace mới và capability gate bảo vệ triển khai lệch phiên bản. Hướng dẫn, vòng đời và giới hạn trong [Nhiều không gian độc lập](INDEPENDENT_SPACES.md). Kiểm thử fixture, CI và deploy được xác nhận riêng theo commit.
 
 Ngày 05/12/2026: thêm clip 1–10 giây vào dấu mốc với poster/tự phát có điều kiện, quyền hiện tại cho HTTP Range và vòng đời quota/history/trash/backup/ZIP. Popup ảnh dùng preview 1280 px và chuẩn bị ảnh cạnh bên; card ảnh bỏ viền/padding chồng lớp, crop từ tâm, thống nhất Hôm nay/Lịch/Timeline. Đường media dấu mốc giảm từ 5 truy vấn xuống 1 trên fixture SQLite và PostgreSQL. Có capability gate, không thêm env hay worker cloud; clip chưa đi vào canvas/recap MP4. Xem [hướng dẫn và giới hạn kiểm chứng](SHORT_CLIPS_AND_PHOTO_EXPERIENCE.md). CI/deploy được xác minh riêng theo commit khi bàn giao.
 

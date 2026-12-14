@@ -1,3 +1,4 @@
+import { spaceField, grantSpace } from './space-scope.js';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -44,7 +45,7 @@ export class WeeklyRecaps {
           start,
           space.members.map((m) => m.id).sort(),
           sharing.grants
-            .filter((g) => g.state === 'active')
+            .filter((g) => g.state === 'active' && grantSpace(g) === space.id)
             .map((g) => g.id)
             .sort(),
         ]),
@@ -73,7 +74,7 @@ export class WeeklyRecaps {
     const completed = pg
       ? "r.payload::jsonb->'plan'->>'status'"
       : "json_extract(r.payload,'$.plan.status')";
-    const where = `r.kind='journal' AND r.owner=? AND ${sharedJournalSql(this.db.driver)} AND ${field('deletedAt')} IS NULL AND ${field('date')}>=? AND ${field('date')}<=? AND (${field('kind')}!='plan' OR ${completed}='completed')`;
+    const where = `r.kind IN ('journal','space-journal') AND ${spaceField(this.db.driver)}=? AND ${sharedJournalSql(this.db.driver)} AND ${field('deletedAt')} IS NULL AND ${field('date')}>=? AND ${field('date')}<=? AND (${field('kind')}!='plan' OR ${completed}='completed')`;
     const params = [space.id, start, maxDate];
     const days = await this.db.query(
       `SELECT day,total,entries,cover FROM (SELECT ${field('date')} AS day,COUNT(*) OVER(PARTITION BY ${field('date')}) AS entries,SUM(${count}) OVER(PARTITION BY ${field('date')}) AS total,${cover} AS cover,ROW_NUMBER() OVER(PARTITION BY ${field('date')} ORDER BY ${count} DESC,r.id) AS rn FROM records r WHERE ${where}) summary WHERE rn=1`,
@@ -85,7 +86,7 @@ export class WeeklyRecaps {
     );
     const entries = await this.journal.decorate(
       actor,
-      space.id,
+      space.ownerId || space.id,
       rows.slice(0, 24).map((r) => JSON.parse(String(r.payload)) as JournalEntry),
     );
     const last = entries.at(-1);

@@ -17,7 +17,7 @@ export async function hasSharedHistory(db: Repository, owner: string) {
   return (
     (
       await db.query(
-        "SELECT id FROM records WHERE owner=? AND kind IN ('timeline-space','timeline-grant') LIMIT 1",
+        "SELECT id FROM records WHERE owner=? AND (kind='timeline-grant' OR (kind='timeline-space' AND id=owner)) LIMIT 1",
         [owner],
       )
     ).length > 0
@@ -49,5 +49,5 @@ export function sharedJournalSql(driver: string, alias = 'r') {
     driver === 'postgresql'
       ? `${alias}.payload::jsonb->>'visibility'`
       : `json_extract(${alias}.payload,'$.visibility')`;
-  return `(COALESCE(${visibility}='shared',${driver === 'postgresql' ? 'false' : '0'}) OR (${visibility} IS NULL AND EXISTS(SELECT 1 FROM records privacy_scope WHERE privacy_scope.owner=${alias}.owner AND privacy_scope.kind IN ('timeline-space','timeline-grant'))))`;
+  return `(COALESCE(${visibility}='shared',${driver === 'postgresql' ? 'false' : '0'}) OR (${visibility} IS NULL AND EXISTS(SELECT 1 FROM records privacy_scope WHERE privacy_scope.owner=${alias}.owner AND (privacy_scope.kind='timeline-grant' OR (privacy_scope.kind='timeline-space' AND privacy_scope.id=privacy_scope.owner)))))`;
 }

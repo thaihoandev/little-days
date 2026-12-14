@@ -72,9 +72,11 @@ const terminal = new Set(['completed', 'failed', 'canceled']);
 function mediaKeys(dump: Dump) {
   const keys = new Set<string>();
   for (const row of dump.tables.records) {
-    if (row.kind === 'journal' || row.kind === 'journal-version') {
+    if (row.kind === 'journal' || row.kind === 'space-journal' || row.kind === 'journal-version') {
       const value = JSON.parse(String(row.payload));
-      for (const key of journalClipKeys(row.kind === 'journal' ? value : value.snapshot))
+      for (const key of journalClipKeys(
+        row.kind === 'journal' || row.kind === 'space-journal' ? value : value.snapshot,
+      ))
         keys.add(key);
     }
     if (row.kind === 'love-photo')
@@ -82,7 +84,7 @@ function mediaKeys(dump: Dump) {
     if (row.kind === 'album')
       for (const asset of (JSON.parse(String(row.payload)) as Album).assets)
         keys.add('uploads/' + asset.id + '.webp');
-    if (row.kind === 'journal')
+    if (row.kind === 'journal' || row.kind === 'space-journal')
       for (const asset of (JSON.parse(String(row.payload)) as Album).assets)
         keys.add('journal/' + asset.id + '.jpg');
     if (row.kind === 'journal-version')

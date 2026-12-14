@@ -59,14 +59,20 @@ export class JournalAlbumService {
     const kind = source.kind === 'journal' ? 'journal' : 'album';
     const row = (
       await this.db.query(
-        'SELECT owner,payload,revision FROM records WHERE kind=? AND id=?' +
+        'SELECT owner,payload,revision FROM records WHERE kind IN (' +
+          (kind === 'journal' ? "'journal','space-journal'" : "'album'") +
+          ') AND id=?' +
           (lock && this.db.driver === 'postgresql' ? ' FOR SHARE' : ''),
-        [kind, source.id],
+        [source.id],
       )
     )[0];
     if (!row) throw new NotFoundException('Không tìm thấy dấu mốc đã chọn.');
     if (weekly) {
-      if (!this.journal || source.kind !== 'journal' || row.owner !== weekly.spaceId)
+      if (
+        !this.journal ||
+        source.kind !== 'journal' ||
+        row.owner !== (await this.journal.sharing.spaceOwner(weekly.spaceId))
+      )
         throw new NotFoundException();
       const entry = await this.journal.read(owner, source.id);
       if (
@@ -175,14 +181,19 @@ export class JournalAlbumService {
     let sourceOperation: string | undefined;
     const lock = async () => {
       if (weekly && this.journal) {
-        await this.journal.sharing.lock(weekly.spaceId, owner);
+        await this.journal.sharing.lock(
+          await this.journal.sharing.spaceOwner(weekly.spaceId),
+          owner,
+        );
         const space = await this.journal.sharing.space(owner, weekly.spaceId);
         if (!space.shared) throw new NotFoundException();
       } else await this.ownerLock(owner);
     };
     try {
       if (weekly && weekly.spaceId !== owner)
-        sourceOperation = await this.deletion.begin(weekly.spaceId);
+        sourceOperation = await this.deletion.begin(
+          await this.journal!.sharing.spaceOwner(weekly.spaceId),
+        );
       const previous = await this.db.transaction(async () => {
         await lock();
         const requestOwner = await this.db.owner('journal-album-request', input.requestId);

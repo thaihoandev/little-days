@@ -1,3 +1,4 @@
+import { grantSpace, spaceField } from './space-scope.js';
 import { UploadReceipts, type UploadCommit } from './upload-receipts.js';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import {
@@ -113,12 +114,11 @@ export class CoupleRituals {
     const space = await this.journal.sharing.space(actor, spaceId);
     if (!space.shared)
       throw new BadRequestException('Chọn không gian chung để cùng lưu những điều thương.');
-    const state = await this.journal.sharing.state(spaceId);
+    const grantsForSpace = await this.journal.sharing.spaceGrants(actor, spaceId);
+    const state = { grants: grantsForSpace };
     const ids = space.members.map((m) => m.id).sort();
     const grants = state.grants
-      .filter(
-        (g) => g.timelineOwner === spaceId && g.state === 'active' && ids.includes(g.memberId),
-      )
+      .filter((g) => grantSpace(g) === spaceId && g.state === 'active' && ids.includes(g.memberId))
       .map((g) => g.id)
       .sort();
     return {
@@ -147,8 +147,8 @@ export class CoupleRituals {
         : "json_array_length(COALESCE(json_extract(e.payload,'$.assets'),'[]'))>0";
     const source = `SELECT ${f('createdAt')} AS at,${f('authorId')} AS author FROM records r WHERE r.kind='love-note' AND ${f('spaceId')}=? AND ${f('epoch')}=?
       UNION ALL SELECT ${f('createdAt')} AS at,${f('actorId')} AS author FROM records r JOIN records q ON q.kind='couple-round' AND q.id=${f('roundId')} WHERE r.kind='couple-answer' AND ${f('spaceId')}=? AND ${f('epoch', 'q')}=?
-      UNION ALL SELECT ${f('createdAt')} AS at,${f('createdBy')} AS author FROM records r WHERE r.kind='journal' AND r.owner=? AND ${sharedJournalSql(this.db.driver)} AND ${f('deletedAt')} IS NULL AND ${f('createdAt')}>=?
-      UNION ALL SELECT ${f('createdAt')} AS at,${f('actorId')} AS author FROM records r JOIN records e ON e.kind='journal' AND e.id=${f('entryId')} AND e.owner=r.owner WHERE r.kind='journal-version' AND r.owner=? AND ${f('action')}='photo' AND ${sharedJournalSql(this.db.driver, 'e')} AND ${f('deletedAt', 'e')} IS NULL AND ${hasPhotos} AND ${f('createdAt')}>=?`;
+      UNION ALL SELECT ${f('createdAt')} AS at,${f('createdBy')} AS author FROM records r WHERE r.kind IN ('journal','space-journal') AND ${spaceField(this.db.driver)}=? AND ${sharedJournalSql(this.db.driver)} AND ${f('deletedAt')} IS NULL AND ${f('createdAt')}>=?
+      UNION ALL SELECT ${f('createdAt')} AS at,${f('actorId')} AS author FROM records r JOIN records e ON e.kind IN ('journal','space-journal') AND e.id=${f('entryId')} AND e.owner=r.owner WHERE r.kind='journal-version' AND ${spaceField(this.db.driver, 'e')}=? AND ${f('action')}='photo' AND ${sharedJournalSql(this.db.driver, 'e')} AND ${f('deletedAt', 'e')} IS NULL AND ${hasPhotos} AND ${f('createdAt')}>=?`;
     const day =
       this.db.driver === 'postgresql'
         ? `to_char((at::timestamptz AT TIME ZONE 'Asia/Ho_Chi_Minh'),'YYYY-MM-DD')`
